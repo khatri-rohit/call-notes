@@ -3,7 +3,7 @@
 import argparse
 import io
 import json
-import msvcrt
+import os
 import queue
 import shutil
 import subprocess
@@ -131,6 +131,12 @@ def meter(level):
     return "#" * filled + "." * (10 - filled)
 
 
+def wait_for_enter(event):
+    # Plain stdin, because Git Bash windows do not deliver keys to msvcrt.
+    if os.read(0, 1024):
+        event.set()
+
+
 def record(args):
     import pyaudiowpatch as pyaudio
 
@@ -147,6 +153,8 @@ def record(args):
         print(f"Me:   {mic['name']}\nThem: {speaker['name']}")
         print("Tell everyone on the call that you are recording.")
         print("Press ENTER when the call ends.\n")
+        enter = threading.Event()
+        threading.Thread(target=wait_for_enter, args=(enter,), daemon=True).start()
         t0 = time.monotonic()
         for t in tracks:
             t.start(t0)
@@ -166,7 +174,7 @@ def record(args):
                     t.level *= 0.7  # let the meter fall when no audio arrives
                 if args.seconds and elapsed >= args.seconds:
                     break
-                if msvcrt.kbhit() and msvcrt.getwch() in "\r\n\x03":
+                if enter.is_set():
                     break
                 time.sleep(0.15)
         except KeyboardInterrupt:
@@ -518,7 +526,7 @@ def clean(args):
 
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     p = argparse.ArgumentParser(prog="callnotes", description=__doc__)
     sub = p.add_subparsers(required=True, metavar="command")
 
