@@ -13,6 +13,9 @@ The recorder runs on Windows because containers cannot hear Windows audio.
 
 ## Use
 
+These are PowerShell commands. In Git Bash, write `./callnotes.cmd record` instead of
+`.\callnotes record`, and the same for the others.
+
 | Command | What it does |
 |---|---|
 | `.\callnotes record` | Record. Press Enter when the call ends; notes follow automatically |
