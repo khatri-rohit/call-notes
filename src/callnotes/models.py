@@ -1,15 +1,15 @@
-"""The data that flows through the app: spoken lines go in, call notes come out."""
+"""The data types that the other modules pass to each other."""
 
 from dataclasses import dataclass
 from enum import StrEnum
 
 
 class CallNotesError(Exception):
-    """A problem worth explaining to the user in one sentence, without a traceback."""
+    """A known problem whose message is shown to the user."""
 
 
 class Speaker(StrEnum):
-    """Which side of the call a line came from. One recording exists per side."""
+    """One side of the call. Each side has its own recording."""
 
     ME = "Me"
     THEM = "Them"
@@ -17,7 +17,7 @@ class Speaker(StrEnum):
 
 @dataclass(frozen=True, order=True)
 class Utterance:
-    """One spoken line. Field order matters: sorting puts lines in time order."""
+    """One spoken line. Sorting uses the field order, so lines sort by start time."""
 
     start: float
     speaker: Speaker

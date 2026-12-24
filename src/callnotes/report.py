@@ -1,4 +1,4 @@
-"""Format times, transcripts and notes as text. Nothing here reads or writes files."""
+"""Format times, transcripts and notes as text."""
 
 from collections.abc import Iterable
 
@@ -18,7 +18,7 @@ def format_transcript(lines: Iterable[Utterance]) -> str:
 
 
 def format_notes(title: str, notes: CallNotes) -> str:
-    """Write the notes as Markdown, most useful part first: what has to be done."""
+    """Write the notes as Markdown, starting with the summary and tasks."""
     return (
         f"# Call notes {title}\n\n{notes.summary}\n\n"
         f"## Action items\n{_bullets(map(_format_action, notes.action_items))}\n\n"
@@ -40,5 +40,5 @@ def _format_action(item: ActionItem) -> str:
 
 
 def _bullets(items: Iterable[str]) -> str:
-    """Write a bullet list, or "None" so that an empty section is clearly empty."""
+    """Write a bullet list, or "None" when it is empty."""
     return "\n".join(f"- {item}" for item in items) or "- None"

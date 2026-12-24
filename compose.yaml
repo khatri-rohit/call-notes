@@ -1,9 +1,9 @@
 name: call-notes
 
-# Only speech-to-text runs here. Summaries use an Ollama that you run yourself.
+# Runs Whisper, the speech-to-text model.
 # The app fills in the ${...} values, and adds compose.gpu.yaml when a GPU is used.
 # The port is bound to 127.0.0.1, so nothing outside this PC can reach it.
-# The image is pinned by digest, so an update cannot change how it behaves.
+# The image is pinned by digest, so it never changes by itself.
 services:
   speech:
     image: ghcr.io/speaches-ai/speaches@sha256:6ec12ebf890a17e0d4b242a8ba9e0eb1fb836e60e8a3c857aea9838d541579ac

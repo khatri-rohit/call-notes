@@ -1,4 +1,4 @@
-"""The one audio format used everywhere: 16 kHz, mono, 16-bit WAV, as Whisper expects."""
+"""Read and write 16 kHz, mono, 16-bit WAV, the format Whisper expects."""
 
 import io
 import wave

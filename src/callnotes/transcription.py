@@ -58,8 +58,8 @@ def _transcribe_side(
 def split_audio(samples: wav.Samples) -> Iterator[tuple[int, wav.Samples]]:
     """Split into chunks of up to 5 minutes, each with the position it starts at.
 
-    Whisper can get stuck repeating itself, and short chunks limit the damage. Each cut
-    is made at the quietest half second near the chunk's end, to avoid splitting a word.
+    Short chunks stop Whisper from repeating itself for long. Each cut is made at the
+    quietest half second near the chunk's end, to avoid splitting a word.
     """
     size = CHUNK_SECONDS * wav.SAMPLE_RATE
     search = CUT_SEARCH_SECONDS * wav.SAMPLE_RATE
@@ -101,7 +101,7 @@ def _request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
 def group_words(words: Iterable[Word]) -> Iterator[tuple[float, str]]:
     """Join words into lines of (start, text), beginning a new line at every pause.
 
-    Whisper's own segments run across pauses, which would hide the other side's reply.
+    Whisper's own segments run across pauses, where the other side may have replied.
     """
     start, text, last_end = 0.0, "", 0.0
     for word in words:

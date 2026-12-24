@@ -1,7 +1,6 @@
 """The command line: reads commands, calls the other modules, and prints the results.
 
-This is the only module that talks to the user. Another interface, such as a desktop
-window, could replace it without changing the rest.
+This is the only module that prints or reads input.
 """
 
 import argparse
@@ -25,13 +24,10 @@ from callnotes.summary import summarize
 from callnotes.transcription import transcribe_call
 
 METER_WIDTH = 10
-METER_FLOOR_DB = -60  # an empty meter; a full one is 0 dB, the loudest possible
+METER_FLOOR_DB = -60  # level of an empty meter; a full one is 0 dB
 REFRESH_SECONDS = 0.15
 
 Command = Callable[[argparse.Namespace, Settings], None]
-
-
-# ----------------------------------------------------------------- commands
 
 
 def record(args: argparse.Namespace, settings: Settings) -> None:
@@ -80,7 +76,7 @@ def devices(_args: argparse.Namespace, _settings: Settings) -> None:
 
 
 def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
-    """Show the active settings, hiding the API key. Loading them already checked them."""
+    """Show the active settings, with the API key hidden."""
     for field in dataclasses.fields(settings):
         value = getattr(settings, field.name)
         if value == "":
@@ -98,7 +94,7 @@ def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
 
 
 def start(_args: argparse.Namespace, settings: Settings) -> None:
-    """Start the services ahead of a call. Optional, as recording does it when needed."""
+    """Start the speech container before it is needed."""
     _start_services(settings)
 
 
@@ -117,7 +113,7 @@ def status(_args: argparse.Namespace, settings: Settings) -> None:
 
 
 def clean(args: argparse.Namespace, settings: Settings) -> None:
-    """Delete stored data, after showing exactly what will go and asking first."""
+    """Delete stored data, after listing it and asking for confirmation."""
     folders = storage.cleanable_folders(settings, args.what)
     if not folders:
         print("Nothing to delete.")
@@ -128,16 +124,13 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
     if input("Type yes to continue: ").strip().lower() != "yes":
         print("Nothing was deleted.")
         return
-    services.stop_speech_server(settings)  # it keeps the model files open while running
+    services.stop_speech_server(settings)  # releases the model files
     storage.delete_folders(folders)
     print("Deleted.")
 
 
-# ------------------------------------------------------- steps of a command
-
-
 def _start_services(settings: Settings) -> None:
-    """Get both services ready, downloading the speech model the first time."""
+    """Start Whisper, download its model if missing, and check the summary provider."""
     storage.create_data_folders(settings)
     print("Starting services...")
     services.start_speech_server(settings)
@@ -149,7 +142,7 @@ def _start_services(settings: Settings) -> None:
 
 
 def _write_notes(settings: Settings, call: Call) -> None:
-    """Run a recording through transcription and summary. On failure, explain the retry."""
+    """Transcribe and summarize a recording, save the notes, and open them."""
     try:
         _start_services(settings)
         print("\nTranscribing...")
@@ -158,7 +151,6 @@ def _write_notes(settings: Settings, call: Call) -> None:
             print("No speech was found in this recording, so there is nothing to summarize.")
             return
         transcript = report.format_transcript(lines)
-        # Saved before the summary, so a failure there cannot lose it.
         call.transcript.write_text(transcript, encoding="utf-8")
         print("Summarizing...")
         summary = summarize(
@@ -180,9 +172,6 @@ def _write_notes(settings: Settings, call: Call) -> None:
         webbrowser.open(call.page.as_uri())
 
 
-# ----------------------------------------------------------- terminal display
-
-
 def _show_meters(recorder: audio.Recorder, max_seconds: float | None) -> None:
     """Redraw the timer and level meters until Enter, Ctrl+C, the time limit or an error."""
     enter_pressed = threading.Event()
@@ -202,17 +191,17 @@ def _show_meters(recorder: audio.Recorder, max_seconds: float | None) -> None:
             if max_seconds and elapsed >= max_seconds:
                 return
     except KeyboardInterrupt:
-        pass  # Ctrl+C ends the call like Enter does, and the notes are still written
+        pass  # Ctrl+C ends the recording, just like Enter
 
 
 def _wait_for_enter(pressed: threading.Event) -> None:
-    """Signal once Enter is pressed. Reads plain input, which also works in Git Bash."""
+    """Signal when Enter is pressed. Plain input is used because it works in Git Bash."""
     if os.read(0, 1024):
         pressed.set()
 
 
 def _meter(level: float) -> str:
-    """Draw loudness as a bar. Decibels are used because hearing works that way."""
+    """Draw loudness, in decibels, as a bar."""
     decibels = 20 * np.log10(max(level, 1) / 32767)
     filled = int(np.clip((1 - decibels / METER_FLOOR_DB) * METER_WIDTH, 0, METER_WIDTH))
     return "#" * filled + "." * (METER_WIDTH - filled)
@@ -222,9 +211,6 @@ def _show_progress(speaker: Speaker, done: float, total: float) -> None:
     """Show how far transcription has come, on one line per side."""
     position = f"{report.format_time(done)} / {report.format_time(total)}"
     print(f"\r  {speaker}: {position}", end="\n" if done >= total else "", flush=True)
-
-
-# --------------------------------------------------------------- entry point
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -262,9 +248,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    """Run one command. Known problems become a short message instead of a traceback."""
+    """Run one command, showing known problems as a short message."""
     if isinstance(sys.stdout, io.TextIOWrapper):
-        # Transcripts can contain any script, and piped output should appear at once.
+        # UTF-8 for transcripts in any language; line buffering for piped output.
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     args = build_parser().parse_args()
     try:

@@ -1,7 +1,7 @@
 """Capture both sides of a call through WASAPI, the Windows audio system.
 
 "Me" is the microphone. "Them" is a loopback device: a copy of whatever Windows is
-playing on a speaker. Each side is a Track with its own file, so they never mix.
+playing on one speaker. Each side is a Track with its own file.
 """
 
 import queue
@@ -39,7 +39,7 @@ class AudioDevice:
 
     @classmethod
     def from_info(cls, info: dict[str, Any]) -> Self:
-        """Convert the untyped dictionary that PyAudio returns."""
+        """Build a device from the dictionary that PyAudio returns."""
         return cls(
             index=info["index"],
             name=info["name"],
@@ -51,7 +51,7 @@ class AudioDevice:
 
 @contextmanager
 def open_audio() -> Iterator[pyaudio.PyAudio]:
-    """Connect to the Windows audio system, and always disconnect afterwards."""
+    """Connect to the Windows audio system, and disconnect when the block ends."""
     audio = pyaudio.PyAudio()
     try:
         yield audio
@@ -99,7 +99,7 @@ def choose_speaker(
 
 
 def _device_by_index(audio: pyaudio.PyAudio, index: int, *, loopback: bool) -> AudioDevice:
-    """Look up a device number, refusing a speaker where a microphone is meant."""
+    """Find a microphone or speaker by the number that "devices" shows."""
     for device in list_devices(audio):
         if device.index == index and device.is_loopback == loopback:
             return device
@@ -108,8 +108,7 @@ def _device_by_index(audio: pyaudio.PyAudio, index: int, *, loopback: bool) -> A
 
 
 def match_name(devices: list[AudioDevice], name: str, *, loopback: bool) -> AudioDevice:
-    """Find the one device whose name contains this text. Several matches are refused,
-    because recording the wrong device would only be noticed after the call."""
+    """Find the one device whose name contains this text, or fail if it is unclear."""
     kind = "speaker" if loopback else "microphone"
     found = [d for d in devices if d.is_loopback == loopback and name.lower() in d.name.lower()]
     if len(found) != 1:
@@ -121,8 +120,8 @@ def match_name(devices: list[AudioDevice], name: str, *, loopback: bool) -> Audi
 def missing_samples(elapsed: float, written: int, incoming: int) -> int:
     """Count the samples of silence needed to catch up with the clock.
 
-    Windows sends nothing at all while a speaker is silent. Without filling those gaps
-    the two sides drift apart. Under half a second is normal jitter and is ignored.
+    Windows sends nothing while a speaker is silent, so gaps must be filled to keep both
+    sides in step. Gaps under half a second are normal timing jitter.
     """
     gap = int(elapsed * wav.SAMPLE_RATE) - written - incoming
     return gap if gap > wav.SAMPLE_RATE // 2 else 0
@@ -131,9 +130,8 @@ def missing_samples(elapsed: float, written: int, incoming: int) -> int:
 class Track:
     """Records one device to one WAV file.
 
-    Windows delivers audio on its own thread, which must never wait for the disk. That
-    thread only fills a queue; a second thread empties it, converts and saves. Only the
-    second thread changes the state below, and everyone else only reads it.
+    Windows delivers audio on its own thread, which only fills a queue. A second thread
+    empties the queue, converts the audio and saves it, so slow disks cause no gaps.
     """
 
     def __init__(self, audio: pyaudio.PyAudio, device: AudioDevice, path: Path) -> None:
@@ -170,7 +168,7 @@ class Track:
 
     @property
     def was_silent(self) -> bool:
-        """Whether the whole recording stayed silent, which suggests a wrong device."""
+        """Whether nothing was heard, which usually means the wrong device."""
         return self.peak < wav.SILENCE_LEVEL
 
     def start(self, started_at: float) -> None:
@@ -188,12 +186,12 @@ class Track:
         self._file.close()
 
     def _on_audio(self, data: bytes, *_: object) -> tuple[None, int]:
-        """Take one buffer from Windows. Runs on the audio thread, so it does no work."""
+        """Receive one buffer from Windows and queue it for the writer thread."""
         self._queue.put((time.monotonic(), data))
         return None, pyaudio.paContinue
 
     def _write_loop(self) -> None:
-        """Save queued audio until stop() sends None. Errors are kept for the main thread."""
+        """Save queued audio until stop() sends None. Errors are kept in self.error."""
         try:
             while (item := self._queue.get()) is not None:
                 self._save_buffer(*item)
@@ -215,7 +213,7 @@ class Track:
         self._append(samples)
 
     def _append(self, samples: wav.Samples) -> None:
-        """Write samples. This also updates the WAV header, so a crash loses nothing."""
+        """Write samples and update the WAV header, so the file stays valid after a crash."""
         self._file.writeframes(samples.tobytes())
         self._written += len(samples)
 
@@ -230,7 +228,7 @@ class Recorder:
         speaker: AudioDevice,
         call: Call,
     ) -> None:
-        """Remember what to record. Nothing is opened until the "with" block starts."""
+        """Set what to record. Devices are opened when the "with" block starts."""
         self.tracks: dict[Speaker, Track] = {}
         self._audio = audio
         self._devices = {Speaker.ME: microphone, Speaker.THEM: speaker}
@@ -243,7 +241,7 @@ class Recorder:
         return time.monotonic() - self._started_at
 
     def __enter__(self) -> Self:
-        """Open both devices, then start them together. Cleans up if either one fails."""
+        """Open both devices, then start them together. If one fails, clean up both."""
         self._call.folder.mkdir(parents=True)
         try:
             for speaker, device in self._devices.items():
@@ -253,7 +251,7 @@ class Recorder:
                 track.start(self._started_at)
         except OSError as e:
             self._stop_all()
-            shutil.rmtree(self._call.folder)  # nothing has been recorded yet
+            shutil.rmtree(self._call.folder)
             raise CallNotesError(f"Could not open an audio device: {e}. {DEVICE_HELP}") from e
         return self
 
@@ -263,7 +261,7 @@ class Recorder:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """Stop recording and save both files, whatever ended the block."""
+        """Stop recording and save both files."""
         self._stop_all()
 
     def _stop_all(self) -> None:

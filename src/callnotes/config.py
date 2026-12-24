@@ -1,4 +1,4 @@
-"""Settings, checked once at startup so that mistakes show before a call, not after.
+"""Read the settings and check them at startup.
 
 Values come from three places. Later ones win: .env.example (the defaults), .env, and
 environment variables that start with CALLNOTES_.
@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from callnotes.models import CallNotesError
 
-# uv installs this project in editable mode, so this file stays inside the repository.
+# Works because uv installs the project in editable mode, so this file is not copied.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OVERRIDE_PREFIX = "CALLNOTES_"
 
@@ -38,7 +38,7 @@ class Settings:
     summary_provider: str
     summary_url: str
     summary_model: str
-    summary_api_key: str = field(repr=False)  # keeps the key out of error output
+    summary_api_key: str = field(repr=False)  # kept out of logs
     summary_language: str
     your_name: str
 
@@ -49,8 +49,8 @@ class Settings:
 
     @property
     def uses_cloud_summary(self) -> bool:
-        """Whether transcripts leave this PC: to another address, or through a local
-        Ollama that passes on models whose name ends in "cloud"."""
+        """Whether transcripts leave this PC. A local Ollama also sends them away when
+        the model name ends in "cloud"."""
         ollama_cloud = self.summary_provider == "ollama" and self.summary_model.endswith(
             "cloud"
         )
@@ -58,7 +58,7 @@ class Settings:
 
     @property
     def summary_headers(self) -> dict[str, str]:
-        """The HTTP headers that identify the user to the provider, if there is a key."""
+        """The HTTP headers that carry the API key, if there is one."""
         key = self.summary_api_key
         return {"Authorization": f"Bearer {key}"} if key else {}
 
@@ -102,7 +102,7 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def _combine(root: Path, environment: Mapping[str, str]) -> dict[str, str]:
-    """Merge the three sources, refusing any name that .env.example does not know."""
+    """Merge the three sources. A name that is not in .env.example is an error."""
     defaults = read_env_file(PROJECT_ROOT / ".env.example")
     env_file = root / ".env"
     chosen = read_env_file(env_file) if env_file.exists() else {}
@@ -129,7 +129,7 @@ def _is_this_pc(url: str) -> bool:
 
 
 def _url(values: Mapping[str, str], name: str, *, has_secret: bool) -> str:
-    """Check a web address. An API key is never sent unencrypted to another machine."""
+    """Check a web address. With an API key, other machines must use https."""
     url = _required(values, name).rstrip("/")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -150,7 +150,7 @@ def _choice(values: Mapping[str, str], name: str, options: tuple[str, ...]) -> s
 
 
 def _yes_no(values: Mapping[str, str], name: str) -> bool:
-    """Convert yes or no. Anything else is refused, as guessing could delete audio."""
+    """Convert yes or no to a boolean."""
     return _choice(values, name, ("yes", "no")) == "yes"
 
 

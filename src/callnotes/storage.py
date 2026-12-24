@@ -21,7 +21,7 @@ CLEANABLE = {
 
 @dataclass(frozen=True)
 class Call:
-    """One recorded call. Knows the name of every file in its folder."""
+    """One recorded call. Gives the path of every file in its folder."""
 
     folder: Path
 
@@ -51,7 +51,7 @@ class Call:
 
 
 def new_call(settings: Settings) -> Call:
-    """Name a call after the current time. The recorder creates the folder itself."""
+    """Name a call after the current time. The recorder creates the folder."""
     return Call(settings.data_dir / CALLS / datetime.now().strftime("%Y-%m-%d_%H%M%S"))
 
 
@@ -81,7 +81,7 @@ def create_data_folders(settings: Settings) -> None:
 
 
 def folder_size_gb(folder: Path) -> float:
-    """Add up file sizes. lstat is used because Windows cannot follow Linux links."""
+    """Add up file sizes. lstat skips following Linux links, which fails on Windows."""
     return sum(f.lstat().st_size for f in folder.rglob("*")) / 1e9
 
 
@@ -92,6 +92,6 @@ def cleanable_folders(settings: Settings, choice: str) -> list[Path]:
 
 
 def delete_folders(folders: list[Path]) -> None:
-    """Permanently delete folders. The caller must have asked the user first."""
+    """Permanently delete folders. Ask the user before calling this."""
     for folder in folders:
         shutil.rmtree(folder)

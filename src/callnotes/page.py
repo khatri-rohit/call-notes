@@ -13,9 +13,9 @@ TEMPLATE = Path(__file__).with_name("page.html")
 
 
 def build_page(title: str, notes: CallNotes, lines: Iterable[Utterance]) -> str:
-    """Fill the template. The reader's own tasks come first, as they matter most.
+    """Fill the template, with the reader's own tasks first.
 
-    All call text is escaped, so words spoken on a call can never run as code.
+    All call text is escaped, so it is shown as text and never run as code.
     """
     mine = [item for item in notes.action_items if _is_mine(item)]
     others = [item for item in notes.action_items if not _is_mine(item)]
@@ -55,7 +55,7 @@ def _task(item: ActionItem, *, show_owner: bool) -> str:
 
 
 def _list(items: Iterable[str]) -> str:
-    """Write a list of ready-made HTML items, or "None" so an empty section is clear."""
+    """Write a list of ready-made HTML items, or "None" when it is empty."""
     body = "".join(f"<li>{item}</li>" for item in items)
     return f"<ul>{body}</ul>" if body else '<p class="none">None</p>'
 

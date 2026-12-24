@@ -4,8 +4,9 @@ Never forget what was agreed on a call. call-notes records a call on your Window
 a transcript, and opens a page of notes when you hang up: your tasks first, then what others
 owe you, decisions, open questions and a summary.
 
-It records the sound your PC plays and your microphone, so it works with any call app: Zoom,
-Teams, Google Meet and others. Nothing joins the call and no app needs connecting.
+You choose one microphone and one speaker, and only those two are recorded. It works with any
+call app that plays through that speaker, such as Zoom, Teams or Google Meet. Nothing joins
+the call and no app needs connecting.
 
 - **Private by default.** Audio never leaves your PC. With the default settings, neither
   does the transcript. If you choose a cloud model for the summary, the transcript text is
@@ -61,6 +62,38 @@ uv run callnotes record
 Say a few words yourself. Both meters should move: `me` for your microphone and `them` for
 the video. Press **Enter**, and the notes open in your browser. If a meter stays flat, see
 [Problems](#problems).
+
+## Choose what gets recorded
+
+| In the notes | Comes from |
+|---|---|
+| **Me** | The microphone you choose |
+| **Them** | Everything played on the speaker or headset you choose |
+
+Nothing else is recorded. By default, these are your Windows default devices. To see all of
+them, with their numbers:
+
+```
+uv run callnotes devices
+```
+
+**For one call**, pick by number:
+
+```
+uv run callnotes record --mic 23 --speaker 26
+```
+
+**For every call**, put part of each name in `.env`. This is safer than numbers, which can
+change when you plug devices in or out:
+
+```
+MICROPHONE=PHOCUS
+SPEAKER=Realtek HD Audio
+```
+
+`record` shows both devices when it starts, so you can check them. The speaker must be the
+one you hear the call through. The whole speaker is recorded, not a single app, so music or
+notifications on it are recorded too.
 
 ## Record a call
 
@@ -166,9 +199,8 @@ and run `uv run callnotes process`.
 
 | Problem                                 | What to do                                                                                                      |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The `them` meter stays flat             | The call plays on another speaker. Find its number with `uv run callnotes devices` and use `record --speaker N` |
-| The `me` meter stays flat               | Same, with `record --mic N`. Also check that Windows lets desktop apps use the microphone                       |
-| The wrong device every time             | Set `MICROPHONE` or `SPEAKER` in `.env` to part of its name                                                     |
+| The `them` meter stays flat | The call plays on another speaker. [Choose it](#choose-what-gets-recorded) |
+| The `me` meter stays flat | [Choose another microphone](#choose-what-gets-recorded), and check that Windows lets desktop apps use it |
 | "Is Docker Desktop running?"            | Start Docker Desktop and wait until it is ready                                                                 |
 | Docker reports a GPU or NVIDIA error    | Update the NVIDIA driver, or set `SPEECH_DEVICE=cpu`                                                            |
 | Docker says the port is in use          | Set another `SPEECH_PORT`                                                                                       |

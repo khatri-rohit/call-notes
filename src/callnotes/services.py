@@ -1,7 +1,6 @@
 """Manage our Whisper container, and check the provider that writes the summary.
 
-We start and stop Whisper ourselves. The summary provider, even a local Ollama, belongs
-to the user, so we only check that it is ready.
+The app starts and stops Whisper. It never starts or stops the summary provider.
 """
 
 import os
@@ -16,8 +15,7 @@ from callnotes.models import CallNotesError
 def _compose(settings: Settings, *args: str) -> None:
     """Run a Docker Compose command. Its output goes straight to the terminal.
 
-    Our settings are passed in directly, so an unrelated variable of the same name on
-    this PC cannot replace them.
+    Our settings are passed as environment variables, which fill in compose.yaml.
     """
     files = ["-f", "compose.yaml"]
     if settings.speech_device == "cuda":
@@ -63,7 +61,7 @@ def has_speech_model(settings: Settings) -> bool:
 
 
 def download_speech_model(settings: Settings) -> None:
-    """Have the server download the Whisper model. Returns when it is finished."""
+    """Download the Whisper model, and return when it is finished."""
     url = f"{settings.speech_url}/v1/models/{settings.speech_model}"
     requests.post(url, timeout=3600).raise_for_status()
 

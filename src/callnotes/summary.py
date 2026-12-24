@@ -10,7 +10,7 @@ import requests
 from callnotes.config import Settings
 from callnotes.models import ActionItem, CallNotes, CallNotesError
 
-# How much transcript goes into one request. A cloud model takes a whole call at once.
+# Most transcript characters in one request.
 CLOUD_PART_CHARS = 200_000
 LOCAL_PART_CHARS = 18_000
 LOCAL_CONTEXT_TOKENS = 16_384
@@ -26,7 +26,7 @@ _ACTION_ITEM = {
     },
     "required": ["owner", "task", "deadline"],
 }
-# The JSON form of CallNotes. Keep the two in step.
+# The JSON form of CallNotes. Change both together.
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -63,8 +63,8 @@ PartProgress = Callable[[int, int], None]
 
 
 def summarize(settings: Settings, transcript: str, on_part: PartProgress) -> CallNotes:
-    """Summarize a transcript. One too long for a single request is done in two steps:
-    notes on each part, then one request that merges those notes."""
+    """Summarize a transcript. A long one is summarized in parts, and a last request
+    merges the parts."""
     limit = CLOUD_PART_CHARS if settings.uses_cloud_summary else LOCAL_PART_CHARS
     parts = split_transcript(transcript, limit)
     if len(parts) == 1:
@@ -140,8 +140,8 @@ def _ask_ollama(settings: Settings, messages: list[dict[str, str]]) -> str:
 
 
 def _ask_openai(settings: Settings, messages: list[dict[str, str]]) -> str:
-    """Use the OpenAI-compatible API. Providers disagree on the optional fields, so only
-    the two that all of them accept are sent."""
+    """Use the OpenAI-compatible API. Only the fields that every provider accepts
+    are sent."""
     body = _post(
         settings, "/chat/completions", {"model": settings.summary_model, "messages": messages}
     )
@@ -165,7 +165,7 @@ def _post(settings: Settings, path: str, payload: dict[str, Any]) -> Any:
 
 
 def _finished_reply(text: str | None, reason: str | None) -> str:
-    """Return the reply, unless the model was cut off, as half the notes would be lost."""
+    """Return the reply, or fail if the model was cut off by its length limit."""
     if reason == "length":
         raise CallNotesError("The summary model ran out of room before finishing.")
     return text or ""
@@ -174,8 +174,7 @@ def _finished_reply(text: str | None, reason: str | None) -> str:
 def parse_notes(reply: str) -> CallNotes:
     """Convert the model's reply to CallNotes, ignoring any remark or code fence around it.
 
-    This is the only place that handles unchecked model output. A reply that does not fit
-    is refused here, so the rest of the app can trust every CallNotes it is given.
+    A reply with missing parts is refused, so every CallNotes in the app is complete.
     """
     try:
         data = json.loads(reply[reply.find("{") : reply.rfind("}") + 1])
@@ -193,7 +192,7 @@ def parse_notes(reply: str) -> CallNotes:
 
 
 def _read_list(data: dict[str, Any], key: str) -> list[Any]:
-    """Return a list from the reply, or refuse the reply if it is missing."""
+    """Return a list from the reply, or fail if it is missing."""
     value = data.get(key)
     if not isinstance(value, list):
         raise CallNotesError(f"The summary model left out '{key}'.")
