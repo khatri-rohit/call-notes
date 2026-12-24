@@ -5,10 +5,12 @@ window, could replace it without changing the rest.
 """
 
 import argparse
+import dataclasses
 import io
 import os
 import sys
 import threading
+import webbrowser
 from collections.abc import Callable
 
 import numpy as np
@@ -17,6 +19,7 @@ import requests
 from callnotes import audio, report, services, storage
 from callnotes.config import Settings, load_settings
 from callnotes.models import CallNotesError, Speaker
+from callnotes.page import build_page
 from callnotes.storage import Call
 from callnotes.summary import summarize
 from callnotes.transcription import transcribe_call
@@ -33,17 +36,18 @@ Command = Callable[[argparse.Namespace, Settings], None]
 
 def record(args: argparse.Namespace, settings: Settings) -> None:
     """Record until the user presses Enter, then write the notes."""
+    storage.create_data_folders(settings)
     call = storage.new_call(settings)
     with audio.open_audio() as system:
-        microphone = audio.choose_microphone(system, args.mic)
-        speaker = audio.choose_speaker(system, args.speaker)
+        microphone = audio.choose_microphone(system, args.mic, settings.microphone)
+        speaker = audio.choose_speaker(system, args.speaker, settings.speaker)
         print(f"Me:   {microphone.name}\nThem: {speaker.name}")
         print("Tell everyone on the call that you are recording.")
         print("Press ENTER when the call ends.\n")
         with audio.Recorder(system, microphone, speaker, call) as recorder:
             _show_meters(recorder, args.seconds)
 
-    print(f"\n\nRecording saved: {call.folder}")
+    print(f"\n\nCall saved: {call.folder}\nWriting your notes...")
     for side, track in recorder.tracks.items():
         if track.was_silent:
             who = "Your microphone" if side is Speaker.ME else "The other side"
@@ -75,20 +79,38 @@ def devices(_args: argparse.Namespace, _settings: Settings) -> None:
                 print(f"  {device.index:3}  {device.name}{mark}")
 
 
+def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
+    """Show the active settings, hiding the API key. Loading them already checked them."""
+    for field in dataclasses.fields(settings):
+        value = getattr(settings, field.name)
+        if value == "":
+            value = "(blank)"
+        elif field.name == "summary_api_key":
+            value = "(set, hidden)"
+        elif isinstance(value, bool):
+            value = "yes" if value else "no"
+        print(f"{field.name.upper():20} {value}")
+    print("\nAll settings are valid.")
+    if settings.uses_cloud_summary:
+        print("The transcript text leaves this PC for the summary. The audio never does.")
+    else:
+        print("Nothing leaves this PC.")
+
+
 def start(_args: argparse.Namespace, settings: Settings) -> None:
     """Start the services ahead of a call. Optional, as recording does it when needed."""
     _start_services(settings)
 
 
-def stop(_args: argparse.Namespace, _settings: Settings) -> None:
+def stop(_args: argparse.Namespace, settings: Settings) -> None:
     """Stop the speech container to free GPU and memory."""
-    services.stop_speech_server()
+    services.stop_speech_server(settings)
     print("Stopped. GPU and memory are released; your files are kept.")
 
 
 def status(_args: argparse.Namespace, settings: Settings) -> None:
     """Show the containers and how much disk space each data folder uses."""
-    services.show_containers()
+    services.show_containers(settings)
     print(f"\nStorage in {settings.data_dir}")
     for folder in sorted(settings.data_dir.glob("*")):
         print(f"  {folder.name:15} {storage.folder_size_gb(folder):6.2f} GB")
@@ -106,7 +128,7 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
     if input("Type yes to continue: ").strip().lower() != "yes":
         print("Nothing was deleted.")
         return
-    services.stop_speech_server()  # it keeps the model files open while running
+    services.stop_speech_server(settings)  # it keeps the model files open while running
     storage.delete_folders(folders)
     print("Deleted.")
 
@@ -118,11 +140,11 @@ def _start_services(settings: Settings) -> None:
     """Get both services ready, downloading the speech model the first time."""
     storage.create_data_folders(settings)
     print("Starting services...")
-    services.start_speech_server()
+    services.start_speech_server(settings)
     if not services.has_speech_model(settings):
         print(f"Downloading {settings.speech_model} (one time, about 1.6 GB)...")
         services.download_speech_model(settings)
-    services.check_summary_model(settings)
+    services.check_summary_provider(settings)
     print("Ready.")
 
 
@@ -149,7 +171,13 @@ def _write_notes(settings: Settings, call: Call) -> None:
         ) from e
     notes = report.format_notes(call.name, summary)
     call.notes.write_text(report.format_report(notes, transcript), encoding="utf-8")
-    print(f"\n{notes}\nSaved: {call.notes}")
+    call.page.write_text(build_page(call.name, summary, lines), encoding="utf-8")
+    print(f"\n{notes}\nSaved: {call.page}")
+    if not settings.keep_audio:
+        storage.delete_audio(call)
+        print("Audio deleted, because KEEP_AUDIO is no.")
+    if settings.open_notes:
+        webbrowser.open(call.page.as_uri())
 
 
 # ----------------------------------------------------------- terminal display
@@ -224,6 +252,7 @@ def build_parser() -> argparse.ArgumentParser:
     command = add("process", process, "Redo the transcript and summary of a recording")
     command.add_argument("call", nargs="?", help="folder name in calls (default: the latest)")
     add("devices", devices, "List microphones and speakers")
+    add("settings", show_settings, "Check your settings and show the active values")
     add("start", start, "Start the services early (optional)")
     add("stop", stop, "Stop the speech container, freeing GPU and memory")
     add("status", status, "Show containers and disk use")

@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Record a call from this PC's audio, transcribe it locally, and summarize it."
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2,<3",
     "pyaudiowpatch>=0.2.12.9",

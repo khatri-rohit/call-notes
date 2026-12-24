@@ -1,20 +1,21 @@
 name: call-notes
 
-# Only speech-to-text runs here. Summaries use the existing "ollama" container.
+# Only speech-to-text runs here. Summaries use an Ollama that you run yourself.
+# The app fills in the ${...} values, and adds compose.gpu.yaml when a GPU is used.
 # The port is bound to 127.0.0.1, so nothing outside this PC can reach it.
-# The image is pinned by digest to the copy already on this machine.
+# The image is pinned by digest, so an update cannot change how it behaves.
 services:
   speech:
     image: ghcr.io/speaches-ai/speaches@sha256:6ec12ebf890a17e0d4b242a8ba9e0eb1fb836e60e8a3c857aea9838d541579ac
     container_name: call-notes-speech
     restart: "no"
-    mem_limit: 5g
+    mem_limit: ${SPEECH_MEMORY}
     ports:
       - "127.0.0.1:${SPEECH_PORT}:8000"
     environment:
-      WHISPER__INFERENCE_DEVICE: cuda
-      WHISPER__COMPUTE_TYPE: int8_float16
-      WHISPER__TTL: "10" # leave GPU memory after 10 idle seconds
+      WHISPER__INFERENCE_DEVICE: cpu
+      WHISPER__COMPUTE_TYPE: int8
+      WHISPER__TTL: ${SPEECH_IDLE_SECONDS} # then the model leaves memory
       ENABLE_UI: "false"
       LOG_LEVEL: info
     volumes:
@@ -26,10 +27,3 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]

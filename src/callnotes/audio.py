@@ -70,20 +70,28 @@ def list_devices(audio: pyaudio.PyAudio) -> list[AudioDevice]:
     ]
 
 
-def choose_microphone(audio: pyaudio.PyAudio, index: int | None = None) -> AudioDevice:
-    """Return the microphone with this number, or the Windows default."""
+def choose_microphone(
+    audio: pyaudio.PyAudio, index: int | None = None, name: str = ""
+) -> AudioDevice:
+    """Pick by number, else by part of the name, else the Windows default."""
     if index is not None:
         return _device_by_index(audio, index, loopback=False)
+    if name:
+        return match_name(list_devices(audio), name, loopback=False)
     default = audio.get_host_api_info_by_type(pyaudio.paWASAPI)["defaultInputDevice"]
     if default < 0:
         raise CallNotesError(f"No microphone found. Connect one. {DEVICE_HELP}")
     return AudioDevice.from_info(audio.get_device_info_by_index(default))
 
 
-def choose_speaker(audio: pyaudio.PyAudio, index: int | None = None) -> AudioDevice:
-    """Return the speaker loopback with this number, or that of the default speaker."""
+def choose_speaker(
+    audio: pyaudio.PyAudio, index: int | None = None, name: str = ""
+) -> AudioDevice:
+    """Pick by number, else by part of the name, else the default speaker's loopback."""
     if index is not None:
         return _device_by_index(audio, index, loopback=True)
+    if name:
+        return match_name(list_devices(audio), name, loopback=True)
     try:
         return AudioDevice.from_info(audio.get_default_wasapi_loopback())
     except (OSError, LookupError) as e:
@@ -97,6 +105,17 @@ def _device_by_index(audio: pyaudio.PyAudio, index: int, *, loopback: bool) -> A
             return device
     kind = "speaker" if loopback else "microphone"
     raise CallNotesError(f"There is no {kind} number {index}. {DEVICE_HELP}")
+
+
+def match_name(devices: list[AudioDevice], name: str, *, loopback: bool) -> AudioDevice:
+    """Find the one device whose name contains this text. Several matches are refused,
+    because recording the wrong device would only be noticed after the call."""
+    kind = "speaker" if loopback else "microphone"
+    found = [d for d in devices if d.is_loopback == loopback and name.lower() in d.name.lower()]
+    if len(found) != 1:
+        problem = "matches several devices" if found else "is not connected"
+        raise CallNotesError(f"The {kind} '{name}' from your settings {problem}. {DEVICE_HELP}")
+    return found[0]
 
 
 def missing_samples(elapsed: float, written: int, incoming: int) -> int:

@@ -1,0 +1,13 @@
+# Added to compose.yaml when SPEECH_DEVICE=cuda. Needs an NVIDIA GPU.
+services:
+  speech:
+    environment:
+      WHISPER__INFERENCE_DEVICE: cuda
+      WHISPER__COMPUTE_TYPE: int8_float16
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

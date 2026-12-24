@@ -40,6 +40,11 @@ class Call:
         """The finished notes in Markdown."""
         return self.folder / "notes.md"
 
+    @property
+    def page(self) -> Path:
+        """The notes as a web page, which opens after the call."""
+        return self.folder / "notes.html"
+
     def audio(self, speaker: Speaker) -> Path:
         """The recording of one side: me.wav or them.wav."""
         return self.folder / f"{speaker.lower()}.wav"
@@ -60,10 +65,19 @@ def find_call(settings: Settings, name: str | None) -> Call:
     raise CallNotesError(f"No recording found at {calls / name if name else calls}")
 
 
+def delete_audio(call: Call) -> None:
+    """Permanently delete a call's recordings. Its transcript and notes stay."""
+    for speaker in Speaker:
+        call.audio(speaker).unlink(missing_ok=True)
+
+
 def create_data_folders(settings: Settings) -> None:
     """Create the data folders, because Docker refuses to mount one that is missing."""
-    for name in (SPEECH_MODELS, CALLS):
-        (settings.data_dir / name).mkdir(parents=True, exist_ok=True)
+    try:
+        for name in (SPEECH_MODELS, CALLS):
+            (settings.data_dir / name).mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise CallNotesError(f"Cannot use DATA_DIR {settings.data_dir}: {e.strerror}.") from e
 
 
 def folder_size_gb(folder: Path) -> float:
