@@ -1,36 +1,109 @@
 # call-notes
 
-Records a call from this PC's audio (Zoho Cliq or any other app), then writes a transcript
-and summary. Audio only, no video. Windows only.
+Never forget what was agreed on a call. call-notes records a call on your Windows PC, writes
+a transcript, and opens a page of notes when you hang up: your tasks first, then what others
+owe you, decisions, open questions and a summary.
 
-When the call ends, the notes open in your browser with your own tasks at the top.
+It records the sound your PC plays and your microphone, so it works with any call app: Zoom,
+Teams, Google Meet and others. Nothing joins the call and no app needs connecting.
 
-**Privacy:** recording and transcription stay on your PC. So does the summary with the
-default settings. If you choose a cloud provider or an Ollama cloud model, the transcript
-text is sent there, but never the audio.
-
-**Consent:** many places require everyone's agreement before a call is recorded. Ask first.
+- **Private by default.** Audio never leaves your PC. With the default settings, neither
+  does the transcript. If you choose a cloud model for the summary, the transcript text is
+  sent to that provider.
+- **Ask before you record.** Many places require everyone's agreement, and your company may
+  have its own rules.
 
 ## Set up
 
-You need:
+### 1. Install what it needs
 
-- Windows 10 or 11
-- [uv](https://docs.astral.sh/uv/) and [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [Ollama](https://ollama.com/), installed normally or in Docker, or an API key for a cloud
-  provider
-- About 15 GB of free disk space, most of it for the speech container
-- An NVIDIA GPU is recommended. Without one, set `SPEECH_DEVICE=cpu`
+| Needed                                                            | Notes                                                                                               |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Windows 10 or 11                                                  | Other systems are not supported                                                                     |
+| [Git](https://git-scm.com/)                                       | To download the project                                                                             |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/)     | Installs Python and all packages for you                                                            |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Runs the speech-to-text model                                                                       |
+| [Ollama](https://ollama.com/download)                             | Writes the summary. Not needed if you [use a cloud provider](#use-a-cloud-provider-for-the-summary) |
+| About 15 GB of free disk space                                    | The speech container alone is about 9 GB                                                            |
+| NVIDIA GPU                                                        | Recommended. Without one it still works, but slowly                                                 |
 
-Then, in this folder:
+### 2. Download the project
 
 ```
+git clone https://github.com/khatri-rohit/call-notes.git
+cd call-notes
 cp .env.example .env
+```
+
+**No NVIDIA GPU?** Open `.env` and change `SPEECH_DEVICE=cuda` to `SPEECH_DEVICE=cpu`.
+
+### 3. Get the models
+
+Start Docker Desktop and Ollama, then run:
+
+```
 ollama pull qwen3.5:4b
 uv run callnotes start
 ```
 
-The first start downloads the speech container and model, which takes a while.
+The first start downloads about 10 GB, so give it time. It is finished when it says `Ready.`
+If your Ollama runs in Docker, use `docker exec ollama ollama pull qwen3.5:4b` instead, where
+the first `ollama` is the name of your container.
+
+### 4. Try it without a call
+
+Play any video with speech, then run:
+
+```
+uv run callnotes record
+```
+
+Say a few words yourself. Both meters should move: `me` for your microphone and `them` for
+the video. Press **Enter**, and the notes open in your browser. If a meter stays flat, see
+[Problems](#problems).
+
+## Record a call
+
+1. Put on headphones. Otherwise your microphone also picks up the other side.
+2. Mute music and other apps, because everything that speaker plays is recorded.
+3. Tell everyone you are recording.
+4. Run `uv run callnotes record` in the project folder.
+5. Press **Enter** when the call ends, and leave the window open until the notes appear.
+6. Run `uv run callnotes stop` when you are finished, to free GPU and memory.
+
+Do not switch headphones during a call: the recording stays on the first device.
+
+Each call gets its own folder, named after its date and time, in `../call-notes-data/calls`:
+
+| File                 | Contents                                           |
+| -------------------- | -------------------------------------------------- |
+| `notes.html`         | The page that opens after the call                 |
+| `notes.md`           | The same notes as plain text, with the transcript  |
+| `transcript.txt`     | The transcript alone                               |
+| `me.wav`, `them.wav` | The two recordings, about 230 MB per hour together |
+
+### What to expect
+
+- Everyone except you is called "Them". It cannot tell several people apart.
+- Speech recognition mishears words, and the summary can give a task to the wrong person.
+  Check important dates and tasks against the transcript.
+- The transcript appears after the call, not during it.
+
+## Commands
+
+Run them in the project folder. They are the same in PowerShell and Git Bash.
+
+| Command                         | What it does                                                      |
+| ------------------------------- | ----------------------------------------------------------------- |
+| `uv run callnotes record`       | Record until you press Enter, then write the notes                |
+| `uv run callnotes process`      | Redo the notes of the latest call. Add a folder name for another  |
+| `uv run callnotes devices`      | List microphones and speakers                                     |
+| `uv run callnotes settings`     | Check your settings and show the active values                    |
+| `uv run callnotes status`       | Show whether the speech container runs, and disk use              |
+| `uv run callnotes start`        | Start the speech container early, which saves time after the call |
+| `uv run callnotes stop`         | Stop it, to free GPU and memory                                   |
+| `uv run callnotes clean calls`  | Permanently delete all recordings and notes, after asking         |
+| `uv run callnotes clean models` | Delete the speech model, after asking. `all` deletes both         |
 
 ## Settings
 
@@ -38,25 +111,25 @@ Settings live in `.env`, which is not in Git, so your own values stay private. A
 leave out uses the default from [.env.example](.env.example). Mistakes are reported before
 a recording starts.
 
-| Setting | Meaning |
-|---|---|
-| `DATA_DIR` | Folder for recordings, notes and the speech model. A full path works too |
-| `KEEP_AUDIO` | `no` permanently deletes the audio once the notes are written |
-| `OPEN_NOTES` | `yes` opens the notes in the browser when they are ready |
-| `MICROPHONE`, `SPEAKER` | Part of a device name. Blank uses the Windows default |
-| `SPEECH_DEVICE` | `cuda` for an NVIDIA GPU, `cpu` for any PC (much slower) |
-| `SPEECH_MODEL` | Whisper model in faster-whisper format |
-| `LANGUAGE` | Language spoken, such as `en` or `hi`. Blank detects it |
-| `VOCABULARY` | Names and terms that get misheard, separated by commas |
-| `SPEECH_PORT` | Port of the speech container. Change it if 8010 is taken |
-| `SPEECH_MEMORY` | Most memory the speech container may use |
-| `SPEECH_IDLE_SECONDS` | Idle time before the speech model leaves the GPU |
-| `SUMMARY_PROVIDER` | `ollama`, or `openai` for any OpenAI-compatible provider |
-| `SUMMARY_URL` | Address of the provider |
-| `SUMMARY_MODEL` | Model that writes the notes |
-| `SUMMARY_API_KEY` | Secret key for a cloud provider. Keep it in `.env` only |
-| `SUMMARY_LANGUAGE` | Language the notes are written in |
-| `YOUR_NAME` | Your name on calls, so tasks given to you by name count as yours |
+| Setting                 | Meaning                                                                  |
+| ----------------------- | ------------------------------------------------------------------------ |
+| `DATA_DIR`              | Folder for recordings, notes and the speech model. A full path works too |
+| `KEEP_AUDIO`            | `no` permanently deletes the audio once the notes are written            |
+| `OPEN_NOTES`            | `yes` opens the notes in the browser when they are ready                 |
+| `MICROPHONE`, `SPEAKER` | Part of a device name. Blank uses the Windows default                    |
+| `SPEECH_DEVICE`         | `cuda` for an NVIDIA GPU, `cpu` for any PC (much slower)                 |
+| `SPEECH_MODEL`          | Whisper model in faster-whisper format                                   |
+| `LANGUAGE`              | Language spoken, such as `en` or `hi`. Blank detects it                  |
+| `VOCABULARY`            | Names and terms that get misheard, separated by commas                   |
+| `SPEECH_PORT`           | Port of the speech container. Change it if 8010 is taken                 |
+| `SPEECH_MEMORY`         | Most memory the speech container may use                                 |
+| `SPEECH_IDLE_SECONDS`   | Idle time before the speech model leaves the GPU                         |
+| `SUMMARY_PROVIDER`      | `ollama`, or `openai` for any OpenAI-compatible provider                 |
+| `SUMMARY_URL`           | Address of the provider                                                  |
+| `SUMMARY_MODEL`         | Model that writes the notes                                              |
+| `SUMMARY_API_KEY`       | Secret key for a cloud provider. Keep it in `.env` only                  |
+| `SUMMARY_LANGUAGE`      | Language the notes are written in                                        |
+| `YOUR_NAME`             | Your name on calls, so tasks given to you by name count as yours         |
 
 `uv run callnotes settings` checks everything and shows what is active.
 
@@ -86,29 +159,24 @@ $env:CALLNOTES_SUMMARY_MODEL = "llama3.1:8b"    # PowerShell
 export CALLNOTES_SUMMARY_MODEL=llama3.1:8b      # Git Bash
 ```
 
-## Use
+## Problems
 
-Run these from this folder. They are the same in PowerShell and Git Bash.
+Your recording is saved before anything else happens. If a later step fails, fix the cause
+and run `uv run callnotes process`.
 
-| Command | What it does |
-|---|---|
-| `uv run callnotes record` | Record. Press Enter when the call ends; notes follow automatically |
-| `uv run callnotes stop` | Stop the speech container, free GPU and memory |
-| `uv run callnotes start` | Start the services early (optional, `record` does it when needed) |
-| `uv run callnotes process [call]` | Redo the notes of a recording (default: the latest) |
-| `uv run callnotes devices` | List microphones and speakers |
-| `uv run callnotes settings` | Check your settings and show the active values |
-| `uv run callnotes status` | Show containers and disk use |
-| `uv run callnotes clean models` | Delete stored data, after confirmation. Also `calls` or `all` |
-
-Docker Desktop must be running for the notes, not for the recording.
-
-### Before a call
-
-- Tell everyone you are recording.
-- Wear headphones, or your microphone also picks up the other side.
-- Watch the two meters. If `them` stays flat, pick the right speaker with `--speaker N`.
-- Do not switch headphones mid-call. Mute music, since all sound on that speaker is recorded.
+| Problem                                 | What to do                                                                                                      |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| The `them` meter stays flat             | The call plays on another speaker. Find its number with `uv run callnotes devices` and use `record --speaker N` |
+| The `me` meter stays flat               | Same, with `record --mic N`. Also check that Windows lets desktop apps use the microphone                       |
+| The wrong device every time             | Set `MICROPHONE` or `SPEAKER` in `.env` to part of its name                                                     |
+| "Is Docker Desktop running?"            | Start Docker Desktop and wait until it is ready                                                                 |
+| Docker reports a GPU or NVIDIA error    | Update the NVIDIA driver, or set `SPEECH_DEVICE=cpu`                                                            |
+| Docker says the port is in use          | Set another `SPEECH_PORT`                                                                                       |
+| "The summary provider is not answering" | Start Ollama, or correct `SUMMARY_URL`                                                                          |
+| "Ollama does not have ..."              | Run the `ollama pull` command it shows                                                                          |
+| "refused SUMMARY_API_KEY"               | Correct the key in `.env`                                                                                       |
+| Names or terms are misheard             | Add them to `VOCABULARY`                                                                                        |
+| The wrong language is detected          | Set `LANGUAGE`, for example `en` or `hi`                                                                        |
 
 ## How it works
 
@@ -132,19 +200,19 @@ saved before anything else happens, so a later failure never costs you the call.
 
 Read the files in `src/callnotes` in this order. Each one only uses those above it.
 
-| File | Job |
-|---|---|
-| `models.py` | The data: `Utterance` (a spoken line), `ActionItem`, `CallNotes` |
-| `config.py` | Reads and checks the settings |
-| `storage.py` | Where files live: `Call` is one call's folder |
-| `wav.py` | The one audio format used everywhere |
-| `audio.py` | Finds devices and records: `Track` is one side, `Recorder` is both |
-| `transcription.py` | Recordings to timed lines of text |
-| `summary.py` | Transcript to `CallNotes`, including the prompt |
-| `report.py` | Notes and transcript to Markdown |
-| `page.py` | Notes to the web page, using `page.html` |
-| `services.py` | Starts Whisper, checks the summary provider |
-| `cli.py` | The commands, and everything printed on screen |
+| File               | Job                                                                |
+| ------------------ | ------------------------------------------------------------------ |
+| `models.py`        | The data: `Utterance` (a spoken line), `ActionItem`, `CallNotes`   |
+| `config.py`        | Reads and checks the settings                                      |
+| `storage.py`       | Where files live: `Call` is one call's folder                      |
+| `wav.py`           | The one audio format used everywhere                               |
+| `audio.py`         | Finds devices and records: `Track` is one side, `Recorder` is both |
+| `transcription.py` | Recordings to timed lines of text                                  |
+| `summary.py`       | Transcript to `CallNotes`, including the prompt                    |
+| `report.py`        | Notes and transcript to Markdown                                   |
+| `page.py`          | Notes to the web page, using `page.html`                           |
+| `services.py`      | Starts Whisper, checks the summary provider                        |
+| `cli.py`           | The commands, and everything printed on screen                     |
 
 ### Check your changes
 
@@ -157,12 +225,14 @@ uv run pytest
 
 `ruff check` also fails when a public function has no description.
 
-## Storage
+## Uninstall
 
-Everything large is in `DATA_DIR`: `speech-models` and `calls`. uv keeps its downloads in
-`../call-notes-data/uv-cache`, which is set in `pyproject.toml`.
-Recordings take about 230 MB per hour of call. To remove everything, run
-`uv run callnotes clean all`, then delete both folders.
+This permanently deletes your calls as well.
+
+1. Run `uv run callnotes clean all`.
+2. Delete the project folder and the `call-notes-data` folder next to it.
+3. To remove the speech container's image, run `docker images` and then
+   `docker rmi` with the ID of `ghcr.io/speaches-ai/speaches`.
 
 ## License
 
