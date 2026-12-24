@@ -1,0 +1,42 @@
+"""The one audio format used everywhere: 16 kHz, mono, 16-bit WAV, as Whisper expects."""
+
+import io
+import wave
+from pathlib import Path
+from typing import BinaryIO
+
+import numpy as np
+import numpy.typing as npt
+
+SAMPLE_RATE = 16_000
+SILENCE_LEVEL = 30  # quieter than this counts as silence; the maximum is 32767
+
+Samples = npt.NDArray[np.int16]
+
+
+def open_writer(target: Path | BinaryIO) -> wave.Wave_write:
+    """Open a WAV file or memory buffer for writing in the app's audio format."""
+    writer = wave.open(str(target) if isinstance(target, Path) else target, "wb")
+    writer.setnchannels(1)
+    writer.setsampwidth(2)
+    writer.setframerate(SAMPLE_RATE)
+    return writer
+
+
+def read_samples(path: Path) -> Samples:
+    """Load a whole recording into memory (about 115 MB per hour of audio)."""
+    with wave.open(str(path), "rb") as reader:
+        return np.frombuffer(reader.readframes(reader.getnframes()), np.int16)
+
+
+def encode(samples: Samples) -> bytes:
+    """Turn samples into the bytes of a WAV file, ready to upload."""
+    buffer = io.BytesIO()
+    with open_writer(buffer) as writer:
+        writer.writeframes(samples.tobytes())
+    return buffer.getvalue()
+
+
+def is_silent(samples: Samples) -> bool:
+    """Whether nothing in these samples is loud enough to hear."""
+    return not len(samples) or int(np.abs(samples.astype(np.int32)).max()) < SILENCE_LEVEL

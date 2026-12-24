@@ -1,0 +1,47 @@
+[project]
+name = "call-notes"
+version = "0.1.0"
+description = "Record a call from this PC's audio, transcribe it locally, and summarize it."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2,<3",
+    "pyaudiowpatch>=0.2.12.9",
+    "requests>=2.32,<3",
+    "soxr>=0.5,<2",
+]
+
+[project.scripts]
+callnotes = "callnotes.cli:main"
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff", "types-requests"]
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# WASAPI, the Windows audio system, exists only on Windows.
+environments = ["sys_platform == 'win32'"]
+# Keep downloads off the C: drive. The path is relative to where uv runs, so run it from
+# the project folder.
+cache-dir = "../call-notes-data/uv-cache"
+
+[tool.uv.build-backend]
+module-name = "callnotes"
+
+[tool.ruff]
+line-length = 96
+
+[tool.ruff.lint]
+# D1 fails the check when a module, class or function has no description.
+select = ["B", "D1", "E", "F", "I", "UP"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["pyaudiowpatch.*", "soxr.*"]
+ignore_missing_imports = true
