@@ -1,11 +1,14 @@
 # call-notes
 
 Records a call from this PC's audio (Zoho Cliq or any other app), then writes a transcript
-and summary. Everything runs locally. Audio only, no video.
+and summary. Audio only, no video.
+
+**Privacy:** recording and transcription stay on this PC. The transcript text is sent to
+Ollama cloud for the summary, unless SUMMARY_MODEL in .env is a local model.
 
 ```
 microphone ──────────> me.wav ───┐
-                                 ├─> Whisper (Docker) ─> transcript ─> Qwen (Docker) ─> notes.md
+                                 ├─> Whisper (Docker) ─> transcript ─> Ollama cloud model ─> notes.md
 speakers (loopback) ─> them.wav ─┘
 ```
 
@@ -37,10 +40,11 @@ Docker Desktop must be running for the notes, not for the recording.
 
 ## Storage
 
-Everything large is in `../call-notes-data`: `speech-models`, `llm-models`, `calls`, `venv`.
+Everything large is in `../call-notes-data`: `speech-models`, `calls`, `venv`.
 Recordings take about 230 MB per hour of call. To remove the project completely, run
-`.\callnotes clean all`, then delete both folders. The Docker images are shared with
-`agent-speaches` and `ollama`, so `clean` leaves them alone.
+`.\callnotes clean all`, then delete both folders. The speech image is shared with
+`agent-speaches`, so `clean` leaves it alone.
 
-Models, ports and language are set in `.env`.
+Summaries use the existing `ollama` container, which this project never starts or stops.
+Models, addresses and language are set in `.env`.
 # call-notes

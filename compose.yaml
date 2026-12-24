@@ -1,7 +1,8 @@
 name: call-notes
 
-# Both ports are bound to 127.0.0.1, so nothing outside this PC can reach them.
-# Images are pinned by digest to the copies already on this machine.
+# Only speech-to-text runs here. Summaries use the existing "ollama" container.
+# The port is bound to 127.0.0.1, so nothing outside this PC can reach it.
+# The image is pinned by digest to the copy already on this machine.
 services:
   speech:
     image: ghcr.io/speaches-ai/speaches@sha256:6ec12ebf890a17e0d4b242a8ba9e0eb1fb836e60e8a3c857aea9838d541579ac
@@ -25,31 +26,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
-    deploy: &gpu
+    deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
-
-  llm:
-    image: ollama/ollama@sha256:b2f0122c476bc9fe7ce679d8bb4bd555351e25e2554eefb156f61cb0a89cf429
-    container_name: call-notes-llm
-    restart: "no"
-    mem_limit: 6g
-    ports:
-      - "127.0.0.1:${LLM_PORT}:11434"
-    environment:
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-    volumes:
-      - type: bind
-        source: ${DATA_DIR}/llm-models
-        target: /root/.ollama
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-    deploy: *gpu
