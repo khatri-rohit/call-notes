@@ -65,11 +65,11 @@ function drawLine() {
   bar.hidden = s.view === 'start' || s.page.state !== 'page';
   if (bar.hidden) { bar.innerHTML = ''; return; }
   if (isLive()) return drawLiveLine();
-  if (s.hearing) { bar.innerHTML = '<div class="wrap"><button id="talk" class="rec">Listening</button><div class="hear" aria-live="polite">Let go when you are done</div></div>'; return; }
+  if (s.hearing) { bar.innerHTML = '<div class="wrap"><button id="talk" class="rec">Listening</button><div class="hear" aria-live="polite"></div></div>'; $('.hear').textContent = HOW_TO_END[s.hearing]; return; }
   if (s.busy) { bar.innerHTML = `<div class="wrap"><span class="state">Working on it</span><span class="busy">${esc(s.busy)}</span></div>`; return; }
   const b = chosen(), n = b?.nodes?.find(n => n.id === s.node);
   const hint = b ? `Change ${b.title ? b.title.toLowerCase() : 'this text'}` : s.page.is_call ? 'Ask for a message, a diagram, anything' : 'Write, or ask for a table or a diagram';
-  bar.innerHTML = `<div class="wrap"><button id="talk" title="Hold it, or hold Ctrl + Space">Speak</button><input id="say" autocomplete="off" value="${n ? esc(n.label) : ''}" aria-label="Ask for something, or write" placeholder="${esc(hint)}"><span class="state"></span>${b ? '<button id="cut">Remove</button>' : ''}</div>`;
+  bar.innerHTML = `<div class="wrap"><button id="talk" title="Alt + A to start and to finish. Or hold it, or hold Ctrl + Space">Speak</button><input id="say" autocomplete="off" value="${n ? esc(n.label) : ''}" aria-label="Ask for something, or write" placeholder="${esc(hint)}"><span class="state"></span>${b ? '<button id="cut">Remove</button>' : ''}</div>`;
   drawState();
 }
 function drawState() {
@@ -118,6 +118,7 @@ async function ask(text) {
   e?.scrollIntoView({block: 'center', behavior: calm.matches ? 'instant' : 'smooth'});
 }
 
+const HOW_TO_END = {hold: 'Let go when you are done', click: 'Press again when you are done', keys: 'Press Alt + A again when you are done'};
 let spoken;  // the running start, so that letting go early waits for it
 async function listen(how = 'hold') {
   if (s.hearing || !canAsk()) return;
@@ -125,12 +126,18 @@ async function listen(how = 'hold') {
   tips(false);
   drawLine();
   spoken = api('listen');
-  if (!await spoken) { s.hearing = false; drawLine(); }
+  if (!await spoken) { s.hearing = ''; drawLine(); }
+}
+/* Alt + A starts and finishes a request, without the mouse. */
+function toggleSpeak() {
+  if (s.hearing) return heard();
+  if (canAsk()) return listen('keys');
+  toast(s.call ? 'You can ask for something after the call' : s.busy ? 'Wait until this request is done' : 'Open a page first');
 }
 async function heard() {
   if (!s.hearing) return;
   if (!await spoken || !s.hearing) return;
-  s.hearing = false;
+  s.hearing = '';
   s.busy = 'Listening to what you said';
   drawLine();
   const isStill = hold(), a = await api('heard');
@@ -148,7 +155,7 @@ addEventListener('pointerdown', e => {
 });
 /* A long press ends when it is let go. A short one listens until the next. */
 addEventListener('pointerup', () => {
-  if (s.hearing && pressedAt) { if (Date.now() - pressedAt > 400) heard(); else { s.hearing = 'click'; const h = $('.hear'); if (h) h.textContent = 'Press again when you are done'; } }
+  if (s.hearing && pressedAt) { if (Date.now() - pressedAt > 400) heard(); else { s.hearing = 'click'; drawLine(); } }
   pressedAt = 0;
   drop();
 });

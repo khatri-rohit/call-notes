@@ -79,7 +79,8 @@ After **End call**, the notes are made again from the full recording. Then you c
 - tick a task, or click any text to correct it: a note, a date, the title or the other person's
   name. The app never changes a note that you touched,
 - ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
-  a chart. Type it, or hold **Speak** or Ctrl + Space and say it,
+  a chart. Type it, or press Alt + A, say it, and press Alt + A again. Holding **Speak** or
+  Ctrl + Space works too,
 - click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
 - go back with **Undo** or Ctrl + Z.
 

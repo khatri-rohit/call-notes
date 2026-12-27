@@ -19,14 +19,15 @@ const s = {
   sel: null, node: null,  // the chosen block, and the box in it
   changed: null,   // {id, old}: the block that a request just changed
   busy: '',        // the request that the model works on
-  hearing: false,
+  hearing: '',     // how a spoken request ends: 'hold', 'click' or 'keys'. '' when not listening
   trouble: '',     // what is wrong with the recording
   caption: null,   // {speaker, text} of what is said now, for a few seconds
 };
 
 /* Ask Python. A problem is shown, and the answer is then null. */
 async function api(name, ...args) {
-  const answer = await window.pywebview.api[name](...args);
+  let answer;
+  try { answer = await window.pywebview.api[name](...args); } catch { answer = {error: 'That did not work. Try again.'}; }
   if (answer.error) { toast(answer.error, 7000); return null; }
   return answer;
 }
@@ -126,6 +127,7 @@ addEventListener('click', async e => {
 addEventListener('keydown', e => {
   const t = e.target;
   if (e.key === 'Escape' && $('#now')) { using(false); return $('#using').focus(); }
+  if (e.code === 'KeyA' && e.altKey && !e.ctrlKey) { e.preventDefault(); if (!e.repeat) toggleSpeak(); return; }
   if (e.code === 'Space' && e.ctrlKey && canAsk()) { e.preventDefault(); if (!e.repeat) listen(); return; }
   if (t.isContentEditable) {
     if (e.key === 'Escape') { t.textContent = t.dataset.was ?? t.textContent; t.blur(); }
@@ -141,7 +143,7 @@ addEventListener('keydown', e => {
   if (t.matches('.blk') && e.key === 'Enter') return pick(t.dataset.b);
   if (canAsk() && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) $('#say')?.focus();
 });
-addEventListener('keyup', e => { if ((e.code === 'Space' || e.key === 'Control') && s.hearing && s.hearing !== 'click') heard(); });
+addEventListener('keyup', e => { if ((e.code === 'Space' || e.key === 'Control') && s.hearing === 'hold') heard(); });
 
 /* ---------- begin ---------- */
 async function begin() {
