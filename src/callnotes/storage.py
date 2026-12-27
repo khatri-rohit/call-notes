@@ -9,13 +9,16 @@ from callnotes.config import Settings
 from callnotes.models import CallNotesError, Speaker
 
 CALLS = "calls"
+PAGES = "pages"  # pages without a call
 SPEECH_MODELS = "speech-models"
+NAME_FORMAT = "%Y-%m-%d_%H%M%S"
 
 # What each choice of the "clean" command deletes.
 CLEANABLE = {
     "models": (SPEECH_MODELS,),
     "calls": (CALLS,),
-    "all": (SPEECH_MODELS, CALLS),
+    "pages": (PAGES,),
+    "all": (SPEECH_MODELS, CALLS, PAGES),
 }
 
 
@@ -31,6 +34,19 @@ class Call:
         return self.folder.name
 
     @property
+    def started(self) -> datetime | None:
+        """When the call started, or None if the folder was given another name."""
+        try:
+            return datetime.strptime(self.name, NAME_FORMAT)
+        except ValueError:
+            return None
+
+    @property
+    def page_data(self) -> Path:
+        """The page as data. The Markdown and web page are written from it."""
+        return self.folder / "page.json"
+
+    @property
     def transcript(self) -> Path:
         """The plain text transcript."""
         return self.folder / "transcript.txt"
@@ -42,12 +58,12 @@ class Call:
 
     @property
     def note(self) -> Path:
-        """The notes as data. The Markdown and web page are written from the same notes."""
+        """The notes as data, in the format before page.json."""
         return self.folder / "note.json"
 
     @property
     def history(self) -> Path:
-        """The folder with earlier versions of note.json."""
+        """The folder with earlier versions of the page."""
         return self.folder / "history"
 
     @property
@@ -56,7 +72,7 @@ class Call:
         return self.folder / "notes.md"
 
     @property
-    def page(self) -> Path:
+    def web_page(self) -> Path:
         """The notes as a web page, which opens after the call."""
         return self.folder / "notes.html"
 
@@ -67,7 +83,7 @@ class Call:
 
 def new_call(settings: Settings) -> Call:
     """Name a call after the current time. The recorder creates the folder."""
-    return Call(settings.data_dir / CALLS / datetime.now().strftime("%Y-%m-%d_%H%M%S"))
+    return Call(settings.data_dir / CALLS / datetime.now().strftime(NAME_FORMAT))
 
 
 def find_call(settings: Settings, name: str | None) -> Call:

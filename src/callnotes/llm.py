@@ -11,6 +11,10 @@ LOCAL_CONTEXT_TOKENS = 16_384
 MAX_REPLY_TOKENS = 4_000
 
 
+class ReplyTooLong(CallNotesError):
+    """The reply was cut off by its length limit. Asking for less can help."""
+
+
 def ask(settings: Settings, instructions: str, text: str, schema: dict[str, Any]) -> str:
     """Ask for JSON that matches the schema. Models can ignore it, so check the reply."""
     messages = [
@@ -73,5 +77,5 @@ def _post(settings: Settings, path: str, payload: dict[str, Any]) -> Any:
 def _finished_reply(text: str | None, reason: str | None) -> str:
     """Return the reply, or fail if the model was cut off by its length limit."""
     if reason == "length":
-        raise CallNotesError("The summary model ran out of room before finishing.")
+        raise ReplyTooLong("The summary model ran out of room before finishing.")
     return text or ""

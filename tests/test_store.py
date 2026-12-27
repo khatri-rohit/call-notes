@@ -1,0 +1,213 @@
+"""Tests for saving and finding pages. All folders and speech are made up."""
+
+import dataclasses
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from callnotes import store as store_module
+from callnotes import wav
+from callnotes.config import load_settings
+from callnotes.models import (
+    BlockId,
+    CallInfo,
+    CallNotesError,
+    Decision,
+    Note,
+    NoteId,
+    Page,
+    PageId,
+    Point,
+    Question,
+    Quote,
+    Speaker,
+    Task,
+    TextBlock,
+    Utterance,
+)
+from callnotes.storage import Call
+from callnotes.store import Kind, Store
+
+NAME = PageId("2026-01-05_101500")
+QUOTE = Quote(1.25, Speaker.THEM, "the 27th")
+PAGE = Page(
+    id=NAME,
+    title="Website launch",
+    title_is_mine=True,
+    them="Asha",
+    call=CallInfo("Cliq", datetime(2026, 1, 5, 10, 15), 61.5),
+    notes=(
+        Note(NoteId("i1"), Task("Send text", Speaker.ME, "Wed", "Tue", True), (QUOTE, QUOTE)),
+        Note(NoteId("i2"), Decision("Launch on 27 January"), (QUOTE,), is_mine=True),
+        Note(NoteId("i3"), Question("Who writes help pages?", is_answered=True)),
+        Note(NoteId("i4"), Point("Testing takes a week")),
+    ),
+    blocks=(TextBlock(BlockId("b1"), "\u0920\u0940\u0915"),),
+)
+OLD_NOTE = {
+    "version": 1,
+    "id": NAME,
+    "revision": 3,
+    "summary": "We talked.",
+    "key_points": ["k"],
+    "decisions": ["d"],
+    "action_items": [{"owner": "Me", "task": "t", "deadline": "Friday"}],
+    "open_questions": ["q"],
+}
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> Store:
+    """An empty store in a temporary folder."""
+    return Store(load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)}))
+
+
+def old_call(store: Store, name: str, files: dict[str, str]) -> Call:
+    """Create a call folder as an earlier version of the app left it."""
+    call = store.folder(PageId(name))
+    call.folder.mkdir(parents=True)
+    for file, text in files.items():
+        (call.folder / file).write_text(text, encoding="utf-8")
+    return call
+
+
+def titled(page: Page, title: str) -> Page:
+    """Change the title, as an example of any change."""
+    return dataclasses.replace(page, title=title)
+
+
+def test_page_comes_back_as_it_was_saved(store: Store) -> None:
+    """Every kind of note, quote and block must survive."""
+    saved = store.save(PAGE)
+    assert saved == dataclasses.replace(PAGE, revision=1)
+    assert store.load(NAME) == saved
+    idea = Page(PageId("idea"), title="An idea")
+    assert store.load(store.save(idea).id).call is None
+    assert store.folder(idea.id).folder.parent.name == "pages"
+
+
+def test_newer_change_is_not_overwritten(store: Store) -> None:
+    """The window and the command line can have the same page open."""
+    opened = store.save(PAGE)
+    store.save(titled(opened, "from the window"))
+    with pytest.raises(CallNotesError, match="changed somewhere else"):
+        store.save(titled(opened, "from the command line"))
+    with pytest.raises(CallNotesError, match="changed somewhere else"):
+        store.save(PAGE)
+    assert store.load(NAME).title == "from the window"
+
+
+def test_undo_goes_back_step_by_step(store: Store) -> None:
+    """Undo, change, undo must give the right version each time."""
+    one = store.save(titled(PAGE, "one"))
+    two = store.save(titled(one, "two"))
+    store.save(titled(two, "three"))
+    back = store.undo(NAME)
+    assert back.title == "two" and back == store.load(NAME)
+    with pytest.raises(CallNotesError, match="changed somewhere else"):
+        store.save(titled(dataclasses.replace(two, revision=3), "stale"))
+    store.save(titled(back, "four"))
+    assert [store.undo(NAME).title, store.undo(NAME).title] == ["two", "one"]
+    with pytest.raises(CallNotesError, match="nothing to undo"):
+        store.undo(NAME)
+
+
+def test_note_from_phase_1_opens_and_is_kept_when_changed(store: Store) -> None:
+    """Its text must not get lost, although it has no quotes."""
+    call = old_call(store, NAME, {"note.json": json.dumps(OLD_NOTE)})
+    with wav.open_writer(call.audio(Speaker.ME)) as writer:
+        writer.writeframes(bytes(2 * wav.SAMPLE_RATE * 3))
+    page = store.load(NAME)
+    assert [note.content for note in page.notes] == [
+        Task("t", Speaker.ME, "Friday"), Decision("d"), Question("q"), Point("k"),
+    ]  # fmt: skip
+    assert not any(note.quotes for note in page.notes)
+    assert page.blocks[0].text == "We talked."
+    assert page.call == CallInfo("", datetime(2026, 1, 5, 10, 15), 3.0)
+
+    assert store.save(titled(page, "new")).revision == 4
+    assert not call.note.exists()
+    assert json.loads((call.history / "0003.json").read_text(encoding="utf-8")) == OLD_NOTE
+    assert store.undo(NAME).notes == page.notes
+
+
+def test_every_kind_of_existing_recording_is_listed(store: Store) -> None:
+    """Newest first. An interrupted recording shows up, an empty folder does not."""
+    text = "# Call notes\n\nWe agreed.\n\n## Transcript\n```\n[00:01] Me: hi\n```\n"
+    old_call(store, "2026-01-01_000000", {"me.wav": ""})
+    old_call(store, "2026-01-02_000000", {"notes.md": text, "me.wav": "", "them.wav": ""})
+    old_call(store, "2026-01-03_000000", {"note.json": json.dumps(OLD_NOTE)})
+    old_call(store, "2026-01-04_000000", {"page.json": "{broken"})
+    old_call(store, "2026-01-06_000000", {})
+    store.save(PAGE)
+    kinds = [Kind.PAGE, Kind.DAMAGED, Kind.PAGE, Kind.TEXT, Kind.UNFINISHED]
+    assert [info.kind for info in store.list()] == kinds
+    assert store.load_text(PageId("2026-01-02_000000")) == "# Call notes\n\nWe agreed."
+    with pytest.raises(CallNotesError, match="no page yet"):
+        store.load(PageId("2026-01-02_000000"))
+
+
+@pytest.mark.parametrize("change", [{"version": 9}, {"notes": 5}, {"notes": [{"id": "x"}]}])
+def test_unreadable_page_is_one_clear_error(store: Store, change: dict[str, Any]) -> None:
+    """A file from a newer version, or a broken one, must name the file."""
+    store.save(PAGE)
+    path = store.folder(NAME).page_data
+    data = json.loads(path.read_text(encoding="utf-8")) | change
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(CallNotesError, match="Cannot read .*page.json"):
+        store.load(NAME)
+
+
+def test_search_looks_in_titles_notes_and_conversations(store: Store) -> None:
+    """Every word must be there, in any place and in any letter case."""
+    store.save(PAGE)
+    old_call(store, "2026-01-02_000000", {"notes.md": "Budget", "transcript.txt": "Me: March"})
+    for search, name in (
+        ("WEBSITE launch", NAME),
+        ("help testing", NAME),
+        ("asha", NAME),
+        ("budget march", "2026-01-02_000000"),
+    ):
+        assert [info.id for info in store.list(search)] == [name]
+        assert store.find(search).id == name
+    assert not store.list("website budget")
+
+
+def test_find_never_guesses(store: Store) -> None:
+    """No name means the newest page with notes. An unclear one lists the choices."""
+    with pytest.raises(CallNotesError, match="no notes yet"):
+        store.find()
+    store.save(PAGE)
+    store.save(dataclasses.replace(PAGE, id=PageId("2026-01-04_000000")))
+    old_call(store, "2026-01-09_000000", {"me.wav": ""})
+    assert store.find().id == NAME
+    assert store.find("2026-01-04_000000").id == "2026-01-04_000000"
+    with pytest.raises(CallNotesError, match="Several pages(.|\n)*2026-01-04"):
+        store.find("launch")
+    with pytest.raises(CallNotesError, match="No page"):
+        store.find("nothing")
+
+
+def test_lines_keep_their_exact_times(store: Store) -> None:
+    """Quotes are found again by these times."""
+    store.save(PAGE)
+    assert store.load_lines(NAME) == ()
+    lines = (Utterance(1.25, Speaker.THEM, "hello"), Utterance(3.5, Speaker.ME, "hi"))
+    store.save_lines(NAME, lines)
+    assert store.load_lines(NAME) == lines
+
+
+def test_delete_uses_the_recycle_bin(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only this page's own folder may go, never one outside the data folder."""
+    deleted: list[Path] = []
+    monkeypatch.setattr(store_module, "recycle", deleted.append)
+    store.save(PAGE)
+    store.delete(NAME)
+    assert deleted == [store.folder(NAME).folder]
+    for wrong in ("", ".", "..", "../calls", "a/b", "C:/Windows", "C:", "missing"):
+        with pytest.raises(CallNotesError):
+            store.delete(PageId(wrong))
+    assert len(deleted) == 1

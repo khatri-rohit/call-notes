@@ -2,16 +2,17 @@
 command line and a window can both use it."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 
-from callnotes import notes, report, services, storage
+from callnotes import report, services, storage
 from callnotes.config import Settings
-from callnotes.models import CallNotes, Speaker
+from callnotes.models import Lines, Page, PageId, Speaker
 from callnotes.page import build_page
 from callnotes.storage import Call
-from callnotes.summary import summarize
+from callnotes.store import OLD_SUMMARY, Store, call_info
 from callnotes.transcription import transcribe_call
+from callnotes.update import update_all
 
 
 class Stage(Enum):
@@ -57,11 +58,16 @@ def prepare_services(settings: Settings, on_event: OnEvent) -> None:
     on_event(Stage.SERVICES_READY)
 
 
-def write_notes(settings: Settings, call: Call, on_event: OnEvent) -> CallNotes | None:
-    """Turn a finished recording into saved notes. None means that nobody spoke.
+def write_notes(
+    settings: Settings, call: Call, on_event: OnEvent, app: str = ""
+) -> Page | None:
+    """Turn a finished recording into a saved page. None means that nobody spoke.
 
-    The audio is deleted at the very end, and only if the settings ask for it.
+    Notes that the user touched stay as they are. The audio is deleted at the very end, and
+    only if the settings ask for it.
     """
+    store = Store(settings)
+    before = _page_before(store, call, app)
     prepare_services(settings, on_event)
     on_event(Stage.TRANSCRIBING)
     lines = transcribe_call(
@@ -69,18 +75,43 @@ def write_notes(settings: Settings, call: Call, on_event: OnEvent) -> CallNotes 
     )
     if not lines:
         return None
-    transcript = report.format_transcript(lines)
-    call.transcript.write_text(transcript, encoding="utf-8")
-    notes.save_transcript(call, lines)
+    call.transcript.write_text(report.format_transcript(lines), encoding="utf-8")
+    store.save_lines(before.id, lines)
 
     on_event(Stage.SUMMARIZING)
-    summary = summarize(
-        settings, transcript, lambda number, total: on_event(SummarizingPart(number, total))
+    result = update_all(
+        settings,
+        tuple(note for note in before.notes if note.is_mine),
+        lines,
+        lambda number, total: on_event(SummarizingPart(number, total)),
     )
-    notes.save_note(call, summary)
-    markdown = report.format_report(report.format_notes(call.name, summary), transcript)
-    call.notes.write_text(markdown, encoding="utf-8")
-    call.page.write_text(build_page(call.name, summary, lines), encoding="utf-8")
+    page = store.save(
+        replace(
+            before,
+            title=before.title if before.title_is_mine else result.title,
+            notes=result.notes,
+            blocks=tuple(block for block in before.blocks if block.id != OLD_SUMMARY),
+        )
+    )
+    _write_files(call, page, lines)
     if not settings.keep_audio:
         storage.delete_audio(call)
-    return summary
+    return page
+
+
+def _page_before(store: Store, call: Call, app: str) -> Page:
+    """Return the page that a call already has, or an empty one."""
+    name = PageId(call.name)
+    if store.has_page(name):
+        return store.load(name)
+    return Page(name, call=call_info(call, app))
+
+
+def _write_files(call: Call, page: Page, lines: Lines) -> None:
+    """Write the page as Markdown and as a web page. Notes from before there were pages
+    exist only as text, so those are kept in history."""
+    if page.revision == 1 and call.notes.exists():
+        call.history.mkdir(exist_ok=True)
+        call.notes.replace(call.history / call.notes.name)
+    call.notes.write_text(report.format_report(page, lines), encoding="utf-8")
+    call.web_page.write_text(build_page(page, lines), encoding="utf-8")

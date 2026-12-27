@@ -1,9 +1,10 @@
 """Test a language model with a made-up call before trusting it with real ones."""
 
+from dataclasses import replace
+
 from callnotes.config import Settings
-from callnotes.models import CallNotes, Speaker, Utterance
-from callnotes.report import format_transcript
-from callnotes.summary import summarize
+from callnotes.models import Decision, Notes, Question, Speaker, Task, Utterance
+from callnotes.update import EARLIER_LINES, update
 
 _ME, _THEM = Speaker.ME, Speaker.THEM
 # A date is rejected, a deadline is corrected, and one question stays open.
@@ -25,31 +26,52 @@ SAMPLE_CALL = [
 ]
 
 
-def check_model(settings: Settings) -> dict[str, bool]:
-    """Write notes for the made-up call. Returns each question and whether it passed."""
-    lines = [Utterance(i * 6, who, text) for i, (who, text) in enumerate(SAMPLE_CALL)]
-    return judge(summarize(settings, format_transcript(lines), lambda *_: None))
+LINES = [Utterance(i * 6, who, text) for i, (who, text) in enumerate(SAMPLE_CALL)]
+
+# How many lines the model gets at a time.
+STEPS = {"The whole call at once": len(LINES), "During the call, 3 lines at a time": 3}
 
 
-def judge(notes: CallNotes) -> dict[str, bool]:
+def check_model(settings: Settings) -> dict[str, dict[str, bool]]:
+    """Write notes for the made-up call in each way the app does. Returns, for each way,
+    the questions and whether they passed. The notes are in English, because judge() looks
+    for English words."""
+    settings = replace(settings, summary_language="English")
+    return {name: judge(_take_notes(settings, step)) for name, step in STEPS.items()}
+
+
+def _take_notes(settings: Settings, step: int) -> Notes:
+    """Send the made-up call a few lines at a time, as if it were live."""
+    notes: Notes = ()
+    for start in range(0, len(LINES), step):
+        earlier = LINES[max(0, start - EARLIER_LINES) : start]
+        notes = update(settings, notes, earlier, LINES[start : start + step]).notes
+    return notes
+
+
+def judge(notes: Notes) -> dict[str, bool]:
     """Compare notes of the made-up call with what was really agreed."""
-    pricing = [item for item in notes.action_items if "pric" in item.task.lower()]
-    decisions = " ".join(notes.decisions).lower()
+    contents = [note.content for note in notes]
+    tasks = [content for content in contents if isinstance(content, Task)]
+    pricing = [task for task in tasks if "pric" in task.text.lower()]
+    decisions = " ".join(c.text for c in contents if isinstance(c, Decision)).lower()
     return {
         "The pricing task is listed once and is mine": (
-            len(pricing) == 1 and pricing[0].owner == Speaker.ME
+            len(pricing) == 1 and pricing[0].owner is Speaker.ME
         ),
         "Its corrected deadline is used": (
-            len(pricing) == 1
-            and "wednesday" in f"{pricing[0].task} {pricing[0].deadline}".lower()
+            len(pricing) == 1 and "wednesday" in pricing[0].deadline.lower()
         ),
         "The keyword list is their task": any(
-            item.owner == Speaker.THEM and "keyword" in item.task.lower()
-            for item in notes.action_items
+            task.owner is Speaker.THEM and "keyword" in task.text.lower() for task in tasks
         ),
         "The launch date is a decision": "27" in decisions,
         "The rejected date is not": "20th" not in decisions and "20 jan" not in decisions,
         "The unanswered question is open": any(
-            "help" in question.lower() for question in notes.open_questions
+            isinstance(content, Question)
+            and not content.is_answered
+            and "help" in content.text.lower()
+            for content in contents
         ),
+        "Every note has its exact words": bool(notes) and all(note.quotes for note in notes),
     }

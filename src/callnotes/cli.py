@@ -16,12 +16,23 @@ from typing import assert_never
 import numpy as np
 import requests
 
-from callnotes import apps, audio, checks, pipeline, report, services, sources, storage
+from callnotes import (
+    apps,
+    audio,
+    checks,
+    clipboard,
+    pipeline,
+    report,
+    services,
+    sources,
+    storage,
+)
 from callnotes.config import Settings, load_settings
 from callnotes.models import CallNotesError, Speaker
 from callnotes.pipeline import Stage, SummarizingPart, Transcribed
 from callnotes.sources import OneApp, TheirSource
 from callnotes.storage import Call
+from callnotes.store import Kind, PageInfo, Store
 
 METER_WIDTH = 10
 METER_FLOOR_DB = -60  # level of an empty meter; a full one is 0 dB
@@ -58,12 +69,50 @@ def record(args: argparse.Namespace, settings: Settings) -> None:
                 apps.APPS_HELP if isinstance(track.source, OneApp) else sources.DEVICE_HELP
             )
             print(f"WARNING: {who} was silent ({track.source.name}). {help_text}")
-    _write_notes(settings, call)
+    _write_notes(settings, call, them.app.name if isinstance(them, OneApp) else "")
 
 
 def process(args: argparse.Namespace, settings: Settings) -> None:
     """Redo the notes of an existing recording."""
     _write_notes(settings, storage.find_call(settings, args.call))
+
+
+def list_pages(args: argparse.Namespace, settings: Settings) -> None:
+    """List all pages, or those that contain some words."""
+    found = Store(settings).list(" ".join(args.words))
+    if not found:
+        print("Nothing found." if args.words else "There are no notes yet.")
+    for info in found:
+        print(f"{info.id:20}{_describe(info)}")
+
+
+def show(args: argparse.Namespace, settings: Settings) -> None:
+    """Print the notes of one page, or copy them."""
+    store = Store(settings)
+    info = store.find(" ".join(args.page))
+    match info.kind:
+        case Kind.PAGE:
+            text = report.format_notes(store.load(info.id))
+        case Kind.TEXT:
+            text = store.load_text(info.id) + "\n"
+        case Kind.UNFINISHED:
+            raise CallNotesError(
+                f"{info.id} has no notes yet. Make them with:\n"
+                f"  uv run callnotes process {info.id}"
+            )
+        case Kind.DAMAGED:
+            store.load(info.id)  # explains what is wrong
+            return
+        case _:
+            assert_never(info.kind)
+    if args.copy:
+        clipboard.copy(text)
+        print(f"Copied the notes of {info.id}.")
+        return
+    print(text)
+    web_page = store.folder(info.id).web_page
+    if web_page.exists():
+        print(f"Web page: {web_page}")
 
 
 def devices(_args: argparse.Namespace, _settings: Settings) -> None:
@@ -99,9 +148,11 @@ def check_model(_args: argparse.Namespace, settings: Settings) -> None:
     services.check_summary_provider(settings)
     print(f"Asking {settings.summary_model} for notes of a made-up call...")
     results = checks.check_model(settings)
-    for question, passed in results.items():
-        print(f"  {'ok    ' if passed else 'FAILED'}  {question}")
-    if not all(results.values()):
+    for way, answers in results.items():
+        print(way)
+        for question, passed in answers.items():
+            print(f"  {'ok    ' if passed else 'FAILED'}  {question}")
+    if not all(passed for answers in results.values() for passed in answers.values()):
         raise CallNotesError("This model makes mistakes that would end up in your notes.")
     print("This model is good enough for call notes.")
 
@@ -154,31 +205,49 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
         print(f"  {folder}  ({storage.folder_size_gb(folder):.2f} GB)")
     if args.what in ("calls", "all"):
         print("That includes every recording, transcript and note.")
+    if args.what == "pages":
+        print("These are the pages without a call. Your calls are kept.")
     if input("Type yes to continue: ").strip().lower() != "yes":
         print("Nothing was deleted.")
         return
-    services.stop_speech_server(settings)  # releases the model files
+    if args.what != "pages":
+        services.stop_speech_server(settings)  # releases the model files
     storage.delete_folders(folders)
     print("Deleted.")
 
 
-def _write_notes(settings: Settings, call: Call) -> None:
+def _describe(info: PageInfo) -> str:
+    """Say what a page is about, or why it has no title."""
+    match info.kind:
+        case Kind.PAGE:
+            return report.heading(info.page) if info.page else ""
+        case Kind.TEXT:
+            return "(older notes, text only)"
+        case Kind.UNFINISHED:
+            return "(not finished: a recording without notes)"
+        case Kind.DAMAGED:
+            return "(cannot be read)"
+        case _:
+            assert_never(info.kind)
+
+
+def _write_notes(settings: Settings, call: Call, app: str = "") -> None:
     """Turn a recording into notes, show them, and open the page."""
     try:
-        notes = pipeline.write_notes(settings, call, _print_event)
+        page = pipeline.write_notes(settings, call, _print_event, app)
     except (CallNotesError, requests.RequestException) as e:
         raise CallNotesError(
             f"{e}\nYour recording is safe. Try again with:\n"
             f"  uv run callnotes process {call.name}"
         ) from e
-    if notes is None:
+    if page is None:
         print("No speech was found in this recording, so there is nothing to summarize.")
         return
-    print(f"\n{report.format_notes(call.name, notes)}\nSaved: {call.page}")
+    print(f"\n{report.format_notes(page)}\nSaved: {call.web_page}")
     if not settings.keep_audio:
         print("Audio deleted, because KEEP_AUDIO is no.")
     if settings.open_notes:
-        webbrowser.open(call.page.as_uri())
+        webbrowser.open(call.web_page.as_uri())
 
 
 def _print_event(event: pipeline.Event) -> None:
@@ -267,6 +336,13 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--seconds", type=float, help="stop automatically after this long")
     command = add("process", process, "Redo the transcript and summary of a recording")
     command.add_argument("call", nargs="?", help="folder name in calls (default: the latest)")
+    command = add("list", list_pages, "List your notes, newest first")
+    command.add_argument("words", nargs="*", help="only notes that contain these words")
+    command = add("show", show, "Show the notes of a call")
+    command.add_argument(
+        "page", nargs="*", help="name from 'list', or words in it (default: the latest)"
+    )
+    command.add_argument("--copy", action="store_true", help="copy the notes instead")
     add("devices", devices, "List microphones and speakers")
     add("apps", show_apps, "List apps that can be recorded on their own")
     add("check-model", check_model, "Test the language model with a made-up call")

@@ -2,7 +2,7 @@
 
 Never forget what was agreed on a call. call-notes records a call on your Windows PC, writes
 a transcript, and opens a page of notes when you hang up: your tasks first, then what others
-owe you, decisions, open questions and a summary.
+owe you, decisions and open questions. Each note can show the exact words it came from.
 
 You choose your microphone and one app, such as Zoho Cliq, and only those two are recorded.
 You can also record a whole speaker, which works with any call app. Nothing joins the call
@@ -132,8 +132,28 @@ Each call gets its own folder, named after its date and time, in `../call-notes-
 | `notes.md`           | The same notes as plain text, with the transcript  |
 | `transcript.txt`     | The transcript alone                               |
 | `me.wav`, `them.wav` | The two recordings, about 230 MB per hour together |
-| `note.json`, `transcript.json` | The same notes and transcript as data, for other programs |
-| `history`            | Earlier versions of `note.json`, kept when you redo the notes |
+| `page.json`, `transcript.json` | The same notes and transcript as data, for other programs |
+| `history`            | Earlier versions of the notes, kept when you redo them |
+
+Under each note, **Why?** shows what was said, with the important words marked in yellow. A note
+without **Why?** is one whose words were not found in the transcript, so check it yourself.
+
+### Find earlier notes
+
+```
+uv run callnotes list
+uv run callnotes list website launch
+uv run callnotes show
+```
+
+`list` shows all notes, newest first. With words behind it, it shows only the notes that contain
+all of them, in the title, the notes or the conversation. `show` prints the latest notes. For
+others, add a name from the list, or words that only those notes contain. `show --copy` copies the
+notes, ready to paste into a chat.
+
+Calls from older versions open as well. To get titles and **Why?** for one of them, run
+`uv run callnotes process` with its name, as long as its audio exists. This sends its transcript to
+your summary model again.
 
 ### What to expect
 
@@ -150,6 +170,8 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | ------------------------------- | ----------------------------------------------------------------- |
 | `uv run callnotes record`       | Record until you press Enter, then write the notes                |
 | `uv run callnotes process`      | Redo the notes of the latest call. Add a folder name for another  |
+| `uv run callnotes list`         | List your notes. Add words to search                              |
+| `uv run callnotes show`         | Show the latest notes. Add a name or words for others, `--copy` to copy |
 | `uv run callnotes record --app cliq` | Record only that app and your microphone                     |
 | `uv run callnotes apps`         | List the apps that can be recorded                                |
 | `uv run callnotes devices`      | List microphones and speakers                                     |
@@ -159,7 +181,8 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | `uv run callnotes start`        | Start the speech container early, which saves time after the call |
 | `uv run callnotes stop`         | Stop it, to free GPU and memory                                   |
 | `uv run callnotes clean calls`  | Permanently delete all recordings and notes, after asking         |
-| `uv run callnotes clean models` | Delete the speech model, after asking. `all` deletes both         |
+| `uv run callnotes clean pages`  | Permanently delete pages without a call, after asking. None exist yet |
+| `uv run callnotes clean models` | Delete the speech model, after asking. `all` deletes everything   |
 
 ## Settings
 
@@ -248,8 +271,9 @@ speakers (loopback) ─> them.wav ─┘   (Docker)                           no
    loopback. That is "Them"; the microphone is "Me". Two files means we always know which side spoke.
 2. **Transcribe.** Each file goes to Whisper in pieces of up to 5 minutes. The words that
    come back are joined into lines, and both sides are merged by time.
-3. **Summarize.** A language model turns the transcript into fixed fields (decisions, action
-   items and so on). Its reply is checked before it is used.
+3. **Make notes.** A language model gets the lines and returns tasks, decisions, questions and
+   points, each with the exact words that prove it. The app looks those words up in the
+   transcript, and never shows words that are not there. A long call is sent in parts.
 
 The recorder runs on Windows because containers cannot hear Windows audio. The recording is
 saved before anything else happens, so a later failure never costs you the call.
@@ -260,7 +284,7 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 
 | File               | Job                                                                |
 | ------------------ | ------------------------------------------------------------------ |
-| `models.py`        | The data: `Utterance` (a spoken line), `ActionItem`, `CallNotes`   |
+| `models.py`        | The data: `Utterance` (a spoken line), `Note`, `Quote`, `Page`     |
 | `config.py`        | Reads and checks the settings                                      |
 | `storage.py`       | Where files live: `Call` is one call's folder                      |
 | `wav.py`           | The one audio format used everywhere                               |
@@ -270,10 +294,12 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `audio.py`         | Records: `Track` is one side, `Recorder` is both                   |
 | `transcription.py` | Recordings to timed lines of text                                  |
 | `llm.py`           | Sends a request to the language model                              |
-| `summary.py`       | Transcript to `CallNotes`, including the prompt                    |
-| `notes.py`         | Saves notes and transcript as data                                 |
-| `report.py`        | Notes and transcript to Markdown                                   |
-| `page.py`          | Notes to the web page, using `page.html`                           |
+| `update.py`        | Notes so far and new lines to better notes, including the prompt   |
+| `recycle.py`       | Moves a folder to the Windows recycle bin                          |
+| `store.py`         | Saves, finds and undoes pages. Reads calls from older versions     |
+| `report.py`        | A page to Markdown, and its opening sentence                       |
+| `page.py`          | A page to the web page, using `page.html`                          |
+| `clipboard.py`     | Copies text                                                        |
 | `services.py`      | Starts Whisper, checks the summary provider                        |
 | `checks.py`        | Tests a language model with a made-up call                         |
 | `pipeline.py`      | All steps after a recording, without printing                      |
