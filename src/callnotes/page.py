@@ -1,12 +1,32 @@
 """Build the web page of a call: one HTML file that works offline and needs no server."""
 
 from collections.abc import Iterable
+from dataclasses import replace
 from html import escape
 from pathlib import Path
 from string import Template
 
-from callnotes.models import Lines, Note, Page, Quote, Speaker, Task, Utterance
-from callnotes.report import format_notes, format_time, grouped_notes, heading, opening, when
+from callnotes.models import (
+    Block,
+    Lines,
+    Note,
+    Page,
+    Quote,
+    Speaker,
+    TableBlock,
+    Task,
+    TextBlock,
+    Utterance,
+)
+from callnotes.report import (
+    block_text,
+    format_notes,
+    format_time,
+    grouped_notes,
+    heading,
+    opening,
+    when,
+)
 
 TEMPLATE = Path(__file__).with_name("page.html")
 
@@ -24,7 +44,7 @@ def build_page(page: Page, lines: Lines) -> str:
         opening="".join(
             _mark(text) if marked else escape(text) for text, marked in opening(page)
         ),
-        blocks="".join(f"<p>{escape(block.text)}</p>" for block in page.blocks),
+        blocks="".join(_block(block) for block in page.blocks),
         notes="".join(
             f"<section><h2>{escape(name)}</h2><ul>"
             + "".join(_note(note, page, lines) for note in notes)
@@ -34,6 +54,22 @@ def build_page(page: Page, lines: Lines) -> str:
         transcript="".join(_line(line, page, quotes) for line in lines),
         plain=escape(format_notes(page)),
     )
+
+
+def _block(block: Block) -> str:
+    """Write a block. A diagram becomes a list of its arrows, since only the window draws."""
+    title = f"<h2>{escape(block.title)}</h2>" if block.title else ""
+    if isinstance(block, TableBlock):
+        head = "".join(f"<th>{escape(cell)}</th>" for cell in block.columns)
+        rows = "".join(
+            "<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in row) + "</tr>"
+            for row in block.rows
+        )
+        return f"{title}<table><tr>{head}</tr>{rows}</table>"
+    if isinstance(block, TextBlock):
+        return f'{title}<p class="text">{escape(block.text)}</p>'
+    lines = block_text(replace(block, title="")).splitlines()
+    return f"{title}<ul>{''.join(f'<li>{escape(x[2:])}</li>' for x in lines)}</ul>"
 
 
 def _note(note: Note, page: Page, lines: Lines) -> str:

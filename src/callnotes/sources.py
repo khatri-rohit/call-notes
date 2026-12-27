@@ -11,10 +11,13 @@ from functools import partial
 from typing import Any, Protocol, Self, assert_never
 
 import pyaudiowpatch as pyaudio
+from pycaw.constants import DEVICE_STATE, EDataFlow, ERole
+from pycaw.utils import AudioUtilities
 
 from callnotes import apps, loopback
 from callnotes.models import CallNotesError
 
+_LOOPBACK_SUFFIX = " [Loopback]"
 DEVICE_HELP = "Run: uv run callnotes devices"
 
 
@@ -156,6 +159,70 @@ def open_audio() -> Iterator[pyaudio.PyAudio]:
         yield audio
     finally:
         audio.terminate()
+
+
+def reload_devices(audio: pyaudio.PyAudio) -> None:
+    """Notice devices that were plugged in or out. The library lists them only when it
+    starts, so it is started again. Every device stream must be closed first."""
+    audio.terminate()
+    audio.__init__()
+
+
+@dataclass(frozen=True)
+class DeviceNames:
+    """What is connected now, as Windows itself says. "default" is blank without one."""
+
+    default: str
+    names: tuple[str, ...]
+
+
+def device_names(*, speakers: bool) -> DeviceNames:
+    """Ask Windows for the connected microphones or speakers, which is always up to date."""
+    direction = (EDataFlow.eRender if speakers else EDataFlow.eCapture).value
+    enumerator = AudioUtilities.GetDeviceEnumerator()
+    found = enumerator.EnumAudioEndpoints(direction, DEVICE_STATE.ACTIVE.value)
+    names = [_friendly_name(found.Item(number)) for number in range(found.GetCount())]
+    try:
+        endpoint = enumerator.GetDefaultAudioEndpoint(direction, ERole.eConsole.value)
+        default = _friendly_name(endpoint)
+    except OSError:
+        default = ""
+    return DeviceNames(default, tuple(names))
+
+
+def is_muted(microphone: str) -> bool:
+    """Whether Windows has muted this microphone. This does not listen to it."""
+    enumerator = AudioUtilities.GetDeviceEnumerator()
+    found = enumerator.EnumAudioEndpoints(EDataFlow.eCapture.value, DEVICE_STATE.ACTIVE.value)
+    for number in range(found.GetCount()):
+        device = AudioUtilities.CreateDevice(found.Item(number))
+        if device.FriendlyName == microphone:
+            return bool(device.EndpointVolume.GetMute())
+    return False
+
+
+def _friendly_name(endpoint: Any) -> str:
+    """Return the name that Windows shows for a device."""
+    return str(AudioUtilities.CreateDevice(endpoint).FriendlyName)
+
+
+def find_device(
+    audio: pyaudio.PyAudio, name: str, *, speaker: bool
+) -> Microphone | WholeSpeaker | None:
+    """Find a device by its full Windows name. None means that the library does not know
+    it, or not yet."""
+    wanted = name + _LOOPBACK_SUFFIX if speaker else name
+    for device in list_devices(audio):
+        if device.is_loopback == speaker and device.name == wanted:
+            return WholeSpeaker(device) if speaker else Microphone(device)
+    return None
+
+
+def plain_name(source: Source) -> str:
+    """Return the name to show: the app's, or the device's as Windows shows it."""
+    if isinstance(source, OneApp):
+        return source.app.name
+    return source.name.removesuffix(_LOOPBACK_SUFFIX)
 
 
 def list_devices(audio: pyaudio.PyAudio) -> list[AudioDevice]:

@@ -1,16 +1,24 @@
 """Format times, transcripts and pages as text."""
 
 from collections.abc import Iterable
+from typing import assert_never
 
 from callnotes.models import (
+    Block,
+    ChartBlock,
+    Content,
     Decision,
+    DiagramBlock,
     Lines,
     Note,
+    Notes,
     Page,
     Point,
     Question,
     Speaker,
+    TableBlock,
     Task,
+    TextBlock,
     Utterance,
 )
 
@@ -31,8 +39,10 @@ def format_transcript(lines: Iterable[Utterance]) -> str:
 
 
 def heading(page: Page) -> str:
-    """Name a page: by its title, else by when the call was, else by its folder."""
-    return page.title or when(page) or page.id
+    """Name a page: by its title, else by when the call was or its first titled block, else by
+    its folder."""
+    block = next((block.title for block in page.blocks if block.title), "")
+    return page.title or when(page) or block or page.id
 
 
 def when(page: Page) -> str:
@@ -44,29 +54,52 @@ def when(page: Page) -> str:
     return f"Call on {started:%A}, {started.day} {started:%B %Y} at {started:%H:%M}{app}"
 
 
+def headings(them: str) -> list[str]:
+    """List the headings of a page, in their order."""
+    other = them.lower() if them == Speaker.THEM else them
+    return ["For me", f"For {other}", "Decided", "Still open", "Good to know"]
+
+
+def heading_of(content: Content, them: str) -> str:
+    """Say under which heading a note belongs. An answered question has none on the page."""
+    mine, theirs, decided, still_open, point = headings(them)
+    match content:
+        case Task(owner=owner):
+            return mine if owner is Speaker.ME else theirs
+        case Decision():
+            return decided
+        case Question(is_answered=is_answered):
+            return "Answered" if is_answered else still_open
+        case Point():
+            return point
+        case _:
+            assert_never(content)
+
+
 def grouped_notes(page: Page) -> list[tuple[str, list[Note]]]:
     """Sort the notes under their headings, your own tasks first. Empty groups and
     answered questions are left out."""
-    groups: dict[str, list[Note]] = {
-        "For me": [],
-        f"For {page.them.lower() if page.them == Speaker.THEM else page.them}": [],
-        "Decided": [],
-        "Still open": [],
-        "Good to know": [],
-    }
-    mine, theirs, decided, still_open, points = groups.values()
+    groups: dict[str, list[Note]] = {name: [] for name in headings(page.them)}
     for note in page.notes:
-        match note.content:
-            case Task(owner=owner):
-                (mine if owner is Speaker.ME else theirs).append(note)
-            case Decision():
-                decided.append(note)
-            case Question(is_answered=is_answered):
-                if not is_answered:
-                    still_open.append(note)
-            case Point():
-                points.append(note)
+        name = heading_of(note.content, page.them)
+        if name in groups:
+            groups[name].append(note)
     return [(name, notes) for name, notes in groups.items() if notes]
+
+
+def format_changes(before: Notes, after: Notes, them: str) -> list[str]:
+    """Write one line for each note that is new or different."""
+    known = {note.id: note.content for note in before}
+    lines = []
+    for note in after:
+        content = note.content
+        if known.get(note.id) == content:
+            continue
+        line = f"{heading_of(content, them)}: {_format_note(note)}"
+        if isinstance(content, Task) and content.earlier_deadline:
+            line += f", was {content.earlier_deadline}"
+        lines.append(line)
+    return lines
 
 
 def opening(page: Page) -> list[tuple[str, bool]]:
@@ -106,10 +139,37 @@ def format_notes(page: Page) -> str:
     if page.title and when(page):
         parts.append(when(page))
     parts.append("".join(text for text, _ in opening(page)))
-    parts += [block.text for block in page.blocks]
     for name, notes in grouped_notes(page):
         parts.append(f"## {name}\n" + "\n".join(f"- {_format_note(note)}" for note in notes))
+    parts += [block_text(block) for block in page.blocks]
     return "\n\n".join(part for part in parts if part) + "\n"
+
+
+def block_text(block: Block) -> str:
+    """Write a block as Markdown."""
+    title = f"## {block.title}\n" if block.title else ""
+    match block:
+        case TextBlock(text=text):
+            return title + text
+        case TableBlock(columns=columns, rows=rows):
+            table = [columns, ("---",) * len(columns), *rows]
+            cells = ([cell.replace("|", "\\|") for cell in row] for row in table)
+            return title + "\n".join(f"| {' | '.join(row)} |" for row in cells)
+        case DiagramBlock(nodes=nodes, edges=edges):
+            labels = {node.id: node.label for node in nodes}
+            joined = {end for edge in edges for end in (edge.source, edge.target)}
+            arrows = [
+                f"- {labels[e.source]} -> {labels[e.target]}"
+                + (f" ({e.label})" if e.label else "")
+                for e in edges
+            ]
+            alone = [f"- {node.label}" for node in nodes if node.id not in joined]
+            return title + "\n".join(arrows + alone)
+        case ChartBlock(points=points, unit=unit):
+            values = (f"- {p.label}: {p.value:g} {unit}".rstrip() for p in points)
+            return title + "\n".join(values)
+        case _:
+            assert_never(block)
 
 
 def format_report(page: Page, lines: Lines) -> str:

@@ -6,6 +6,7 @@ except for calls from before page.json, which have nothing else.
 
 import json
 import os
+import threading
 import wave
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -17,12 +18,20 @@ from typing import Any, TypeVar
 from callnotes import wav
 from callnotes.config import Settings
 from callnotes.models import (
+    Block,
     BlockId,
     CallInfo,
     CallNotesError,
+    Change,
+    ChartBlock,
+    ChartPoint,
     Content,
     Decision,
+    DiagramBlock,
+    Edge,
     Lines,
+    Node,
+    NodeKind,
     Note,
     NoteId,
     Page,
@@ -31,15 +40,19 @@ from callnotes.models import (
     Question,
     Quote,
     Speaker,
+    TableBlock,
     Task,
     TextBlock,
     Utterance,
     make_task,
 )
 from callnotes.recycle import recycle
+from callnotes.report import block_text
 from callnotes.storage import CALLS, PAGES, Call
 
 T = TypeVar("T")
+_PAGE_LOCK = threading.RLock()
+_TRANSCRIPT_LOCK = threading.Lock()  # lines and changes come from different threads
 
 FORMAT_VERSION = 2  # version 1 was note.json, before there were pages
 TRANSCRIPT_VERSION = 1
@@ -91,6 +104,13 @@ class Store:
                 found.append(info)
         return found
 
+    def info(self, page: PageId) -> PageInfo:
+        """Say what one page holds."""
+        info = _describe(self.folder(page))
+        if info is None:
+            raise CallNotesError("This page no longer exists.")
+        return info
+
     def find(self, name: str = "") -> PageInfo:
         """Find a page by its name, else by words in it. Without a name, take the newest
         one that has notes."""
@@ -132,8 +152,9 @@ class Store:
                 return text.partition(TRANSCRIPT_HEADING)[0].strip()
         raise CallNotesError(f"{page} has no notes.")
 
-    def save(self, page: Page) -> Page:
-        """Save a page and return it with its new revision. The one before goes to history.
+    def save(self, page: Page, *, keep_history: bool = True) -> Page:
+        """Save a page and return it with its new revision. The one before goes to history,
+        except during a call, where nobody wants to undo every small change.
 
         A page that was changed elsewhere since it was loaded is not overwritten.
         """
@@ -143,14 +164,26 @@ class Store:
         if page.revision != saved:
             raise CallNotesError(f"{page.id} was changed somewhere else. Open it again.")
         folder.folder.mkdir(parents=True, exist_ok=True)
-        if current:
+        if current and keep_history:
             folder.history.mkdir(exist_ok=True)
             # Copied, not moved, so a crash here never leaves a call without its page.
             _write(folder.history / f"{saved:04}.json", current.read_text(encoding="utf-8"))
         page = replace(page, revision=saved + 1)
-        _write_json(folder.page_data, _page_to_data(page))
+        _write_json(folder.page_data, page_to_data(page))
         folder.note.unlink(missing_ok=True)  # it is in history now
         return page
+
+    def change(self, page: PageId, edit: Callable[[Page], Page]) -> Page:
+        """Load a page, change it and save it, with nothing of this app in between. A page
+        that stays the same is not saved again."""
+        with _PAGE_LOCK:
+            old = self.load(page)
+            new = edit(old)
+            return old if new == old else self.save(new)
+
+    def can_undo(self, page: PageId) -> bool:
+        """Whether there is an earlier version."""
+        return bool(_history(self.folder(page)))
 
     def undo(self, page: PageId) -> Page:
         """Go back to the version before. The revision still counts up, so that nobody who
@@ -161,7 +194,7 @@ class Store:
         if not earlier:
             raise CallNotesError("There is nothing to undo.")
         restored = replace(_read_page(folder, earlier[-1]), revision=now.revision + 1)
-        _write_json(folder.page_data, _page_to_data(restored))
+        _write_json(folder.page_data, page_to_data(restored))
         folder.note.unlink(missing_ok=True)
         earlier[-1].unlink()
         return restored
@@ -173,6 +206,22 @@ class Store:
             raise CallNotesError(f"There is no page called {page}.")
         recycle(folder)
 
+    def load_changes(self, page: PageId) -> Sequence[Change]:
+        """Read which devices were changed during the call."""
+        path = self.folder(page).transcript_data
+        if not path.exists():
+            return []
+        return _read(
+            path, lambda d: [Change(float(c["at"]), c["text"]) for c in d.get("changes", [])]
+        )
+
+    def add_change(self, page: PageId, change: Change) -> None:
+        """Note a change of device, so that a change in sound can be explained later."""
+        with _TRANSCRIPT_LOCK:
+            self._write_transcript(
+                page, self.load_lines(page), [*self.load_changes(page), change]
+            )
+
     def load_lines(self, page: PageId) -> Lines:
         """Read what was said, or nothing if only text was kept."""
         path = self.folder(page).transcript_data
@@ -181,11 +230,17 @@ class Store:
         return _read(path, lambda data: tuple(map(_line, data["lines"])))
 
     def save_lines(self, page: PageId, lines: Lines) -> None:
-        """Save every spoken line with its exact start time in seconds."""
-        _write_json(
-            self.folder(page).transcript_data,
-            {"version": TRANSCRIPT_VERSION, "lines": [asdict(line) for line in lines]},
-        )
+        """Save every spoken line with its exact start time in seconds. Changes stay."""
+        with _TRANSCRIPT_LOCK:
+            self._write_transcript(page, lines, self.load_changes(page))
+
+    def _write_transcript(self, page: PageId, lines: Lines, changes: Sequence[Change]) -> None:
+        """Write everything about a conversation."""
+        data: dict[str, Any] = {"version": TRANSCRIPT_VERSION}
+        data["lines"] = [asdict(line) for line in lines]
+        if changes:
+            data["changes"] = [asdict(change) for change in changes]
+        _write_json(self.folder(page).transcript_data, data)
 
     def _folders(self) -> Iterator[Call]:
         """Give every folder that may hold a page, newest first."""
@@ -235,10 +290,12 @@ def _searchable(folder: Call, info: PageInfo) -> str:
     if info.page:
         parts += [info.page.title, info.page.them]
         parts += [note.content.text for note in info.page.notes]
-        parts += [block.text for block in info.page.blocks]
+        parts += [block_text(block) for block in info.page.blocks]
     elif folder.notes.exists():
         parts.append(folder.notes.read_text(encoding="utf-8", errors="replace"))
-    if folder.transcript.exists():
+    if folder.transcript_data.exists():
+        parts.append(folder.transcript_data.read_text(encoding="utf-8", errors="replace"))
+    elif folder.transcript.exists():
         parts.append(folder.transcript.read_text(encoding="utf-8", errors="replace"))
     return "\n".join(parts).casefold()
 
@@ -277,18 +334,19 @@ def _read_page(folder: Call, path: Path) -> Page:
     return _read(path, convert)
 
 
-def _page_to_data(page: Page) -> dict[str, Any]:
+def page_to_data(page: Page) -> dict[str, Any]:
     """Write a page as JSON data. _page_from_data reads it back."""
     data = asdict(page)
     if page.call and page.call.started:
         data["call"]["started"] = page.call.started.isoformat()
     for item, note in zip(data["notes"], page.notes, strict=True):
         item["content"] = {"kind": note.content.kind} | item["content"]
+    data["blocks"] = [{"kind": b.kind} | asdict(b) for b in page.blocks]
     return {"version": FORMAT_VERSION} | data
 
 
 def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
-    """Read what _page_to_data wrote."""
+    """Read what page_to_data wrote."""
     call = data["call"]
     started = call and call["started"]
     return Page(
@@ -302,7 +360,7 @@ def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
         if call
         else None,
         notes=tuple(_note(item) for item in data["notes"]),
-        blocks=tuple(TextBlock(BlockId(b["id"]), b["text"]) for b in data["blocks"]),
+        blocks=tuple(_block(item) for item in data["blocks"]),
         revision=int(data["revision"]),
     )
 
@@ -332,6 +390,28 @@ def _content(item: dict[str, Any]) -> Content:
             return Point(item["text"])
         case unknown:
             raise ValueError(f"unknown kind of note {unknown}")
+
+
+def _block(item: dict[str, Any]) -> Block:
+    """Read one block."""
+    name = BlockId(item["id"])
+    match item["kind"]:
+        case TextBlock.kind:
+            return TextBlock(
+                name, item["text"], item.get("title", ""), item.get("is_message", False)
+            )
+        case TableBlock.kind:
+            rows = tuple(tuple(row) for row in item["rows"])
+            return TableBlock(name, item["title"], tuple(item["columns"]), rows)
+        case DiagramBlock.kind:
+            nodes = (Node(**node | {"kind": NodeKind(node["kind"])}) for node in item["nodes"])
+            edges = (Edge(**edge) for edge in item["edges"])
+            return DiagramBlock(name, item["title"], tuple(nodes), tuple(edges))
+        case ChartBlock.kind:
+            points = tuple(ChartPoint(**point) for point in item["points"])
+            return ChartBlock(name, item["title"], item["is_line"], item["unit"], points)
+        case unknown:
+            raise ValueError(f"unknown kind of block {unknown}")
 
 
 def _page_from_note(folder: Call, data: dict[str, Any]) -> Page:

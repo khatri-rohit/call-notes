@@ -12,12 +12,16 @@ dependencies = [
     "psutil>=6",
     "pyaudiowpatch>=0.2.12.9",
     "pycaw>=20251023",
+    "pywebview>=6.2.1",
     "requests>=2.32,<3",
     "soxr>=0.5,<2",
 ]
 
 [project.scripts]
 callnotes = "callnotes.cli:main"
+
+[project.gui-scripts]
+callnotes-app = "callnotes.desktop:main"
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff", "types-requests"]
@@ -48,7 +52,7 @@ strict = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["psutil.*", "pyaudiowpatch.*", "pycaw.*", "soxr.*"]
+module = ["clr.*", "psutil.*", "pyaudiowpatch.*", "pycaw.*", "soxr.*", "webview.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

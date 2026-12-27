@@ -1,6 +1,9 @@
 """Where files live on disk: one folder per call, plus the speech model."""
 
+import msvcrt
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -11,7 +14,9 @@ from callnotes.models import CallNotesError, Speaker
 CALLS = "calls"
 PAGES = "pages"  # pages without a call
 SPEECH_MODELS = "speech-models"
+RECORDING_LOCK = "recording.lock"
 NAME_FORMAT = "%Y-%m-%d_%H%M%S"
+STAMP_LENGTH = 17  # of a name in this format
 
 # What each choice of the "clean" command deletes.
 CLEANABLE = {
@@ -114,6 +119,26 @@ def create_data_folders(settings: Settings) -> None:
             (settings.data_dir / name).mkdir(parents=True, exist_ok=True)
     except OSError as e:
         raise CallNotesError(f"Cannot use DATA_DIR {settings.data_dir}: {e.strerror}.") from e
+
+
+@contextmanager
+def recording_lock(settings: Settings) -> Iterator[None]:
+    """Make sure that nothing else records, or deletes files, while this block runs.
+
+    Windows gives the lock back by itself when the app crashes.
+    """
+    create_data_folders(settings)
+    with (settings.data_dir / RECORDING_LOCK).open("a+b") as file:
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as e:
+            raise CallNotesError("A call is being recorded. End it first.") from e
+        try:
+            yield
+        finally:
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def folder_size_gb(folder: Path) -> float:

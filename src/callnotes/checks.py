@@ -2,8 +2,27 @@
 
 from dataclasses import replace
 
+from callnotes.ask import change_block, create_block
 from callnotes.config import Settings
-from callnotes.models import Decision, Notes, Question, Speaker, Task, Utterance
+from callnotes.models import (
+    Block,
+    CallInfo,
+    CallNotesError,
+    Decision,
+    DiagramBlock,
+    Edge,
+    Node,
+    NodeKind,
+    Notes,
+    Page,
+    PageId,
+    Question,
+    Speaker,
+    TableBlock,
+    Task,
+    TextBlock,
+    Utterance,
+)
 from callnotes.update import EARLIER_LINES, update
 
 _ME, _THEM = Speaker.ME, Speaker.THEM
@@ -29,6 +48,16 @@ SAMPLE_CALL = [
 LINES = [Utterance(i * 6, who, text) for i, (who, text) in enumerate(SAMPLE_CALL)]
 
 # How many lines the model gets at a time.
+# What is asked on an empty page, and what must come back.
+SIGNUP = (
+    "make a flow chart of our signup process, first they visit the site, then create an "
+    "account, then we check if the email is confirmed, if yes they log in, if not resend the "
+    "email and check again"
+)
+REVENUE = "draw a chart of our revenue this year"
+PLANS = "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
+FOLLOW_UP = "Write the follow-up message"
+
 STEPS = {"The whole call at once": len(LINES), "During the call, 3 lines at a time": 3}
 
 
@@ -37,7 +66,50 @@ def check_model(settings: Settings) -> dict[str, dict[str, bool]]:
     the questions and whether they passed. The notes are in English, because judge() looks
     for English words."""
     settings = replace(settings, summary_language="English")
-    return {name: judge(_take_notes(settings, step)) for name, step in STEPS.items()}
+    results = {name: judge(_take_notes(settings, step)) for name, step in STEPS.items()}
+    return results | {"Requests": check_requests(settings)}
+
+
+def check_requests(settings: Settings) -> dict[str, bool]:
+    """Ask for blocks and changes, and check what comes back."""
+    empty = Page(PageId("check"))
+    call = Page(PageId("check"), them="Asha", call=CallInfo("", None, 0))
+    flow = create_block(settings, empty, [], SIGNUP)
+    try:
+        changed: Block | None = change_block(settings, flow, "add a payment step after login")
+    except CallNotesError:
+        changed = None
+    plans = create_block(settings, empty, [], PLANS)
+    message = create_block(settings, call, LINES, FOLLOW_UP)
+    old = {node.id: node.label for node in _nodes(flow)}
+    new = {node.id: node.label for node in _nodes(changed)}
+    return {
+        "A flowchart has its decision with two ways out": any(
+            node.kind is NodeKind.DECISION
+            and sum(edge.source == node.id for edge in _edges(flow)) == 2
+            for node in _nodes(flow)
+        ),
+        "A change adds one box and keeps the others": (
+            len(new) == len(old) + 1 and old.items() <= new.items()
+        ),
+        "A table has every plan": isinstance(plans, TableBlock) and len(plans.rows) == 2,
+        "Missing numbers are not invented": isinstance(
+            create_block(settings, empty, [], REVENUE), TextBlock
+        ),
+        "A message is a text with what was agreed": (
+            isinstance(message, TextBlock) and message.is_message and "27" in message.text
+        ),
+    }
+
+
+def _nodes(block: Block | None) -> tuple[Node, ...]:
+    """Return the boxes of a diagram, and none of anything else."""
+    return block.nodes if isinstance(block, DiagramBlock) else ()
+
+
+def _edges(block: Block) -> tuple[Edge, ...]:
+    """Return the arrows of a diagram, and none of anything else."""
+    return block.edges if isinstance(block, DiagramBlock) else ()
 
 
 def _take_notes(settings: Settings, step: int) -> Notes:

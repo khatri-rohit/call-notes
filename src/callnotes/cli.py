@@ -4,9 +4,11 @@ This is the only module that prints or reads input.
 """
 
 import argparse
+import contextlib
 import dataclasses
 import io
 import os
+import queue
 import sys
 import threading
 import webbrowser
@@ -21,9 +23,11 @@ from callnotes import (
     audio,
     checks,
     clipboard,
+    live,
     pipeline,
     report,
     services,
+    session,
     sources,
     storage,
 )
@@ -37,15 +41,15 @@ from callnotes.store import Kind, PageInfo, Store
 METER_WIDTH = 10
 METER_FLOOR_DB = -60  # level of an empty meter; a full one is 0 dB
 REFRESH_SECONDS = 0.15
+STATUS_WIDTH = 60
 
 Command = Callable[[argparse.Namespace, Settings], None]
 
 
 def record(args: argparse.Namespace, settings: Settings) -> None:
     """Record until the user presses Enter, then write the notes."""
-    storage.create_data_folders(settings)
     call = storage.new_call(settings)
-    with sources.open_audio() as system:
+    with storage.recording_lock(settings), sources.open_audio() as system:
         me = sources.choose_microphone(system, args.mic, settings.microphone)
         app = args.app or (settings.app if args.speaker is None else "")
         them: TheirSource = (
@@ -53,13 +57,23 @@ def record(args: argparse.Namespace, settings: Settings) -> None:
             if app
             else sources.choose_speaker(system, args.speaker, settings.speaker)
         )
+        app_name = them.app.name if isinstance(them, OneApp) else ""
         print(f"Me:   {me.name}\nThem: {them.name}")
         if isinstance(them, OneApp) and them.app.is_browser:
             print("WARNING: This is a browser, so the sound of all its tabs is recorded.")
         print("Tell everyone on the call that you are recording.")
+        if args.live and settings.uses_cloud_summary:
+            print("The words of this call go to your summary provider while you talk.")
         print("Press ENTER when the call ends.\n")
-        with audio.Recorder(system, me, them, call) as recorder:
-            _show_meters(recorder, args.seconds)
+        events: queue.Queue[session.Event] = queue.Queue()
+        with audio.Recorder(system, me, them, call, events.put) as recorder:
+            following = (
+                live.Live(settings, call, app_name, lambda: recorder.elapsed, events.put)
+                if args.live
+                else contextlib.nullcontext()
+            )
+            with following:
+                _show_meters(recorder, args.seconds, events)
 
     print(f"\n\nCall saved: {call.folder}\nWriting your notes...")
     for side, track in recorder.tracks.items():
@@ -69,7 +83,7 @@ def record(args: argparse.Namespace, settings: Settings) -> None:
                 apps.APPS_HELP if isinstance(track.source, OneApp) else sources.DEVICE_HELP
             )
             print(f"WARNING: {who} was silent ({track.source.name}). {help_text}")
-    _write_notes(settings, call, them.app.name if isinstance(them, OneApp) else "")
+    _write_notes(settings, call, app_name)
 
 
 def process(args: argparse.Namespace, settings: Settings) -> None:
@@ -180,18 +194,28 @@ def start(_args: argparse.Namespace, settings: Settings) -> None:
     pipeline.prepare_services(settings, _print_event)
 
 
+def open_window(_args: argparse.Namespace, _settings: Settings) -> None:
+    """Open the window, and wait until the user quits it."""
+    from callnotes import desktop  # loads a lot that no other command needs
+
+    print("The window opens. Closing it leaves an icon near the clock. Quit it there.")
+    desktop.open_app()
+
+
 def stop(_args: argparse.Namespace, settings: Settings) -> None:
     """Stop the speech container to free GPU and memory."""
-    services.stop_speech_server(settings)
+    with storage.recording_lock(settings):
+        services.stop_speech_server(settings)
     print("Stopped. GPU and memory are released; your files are kept.")
 
 
 def status(_args: argparse.Namespace, settings: Settings) -> None:
     """Show the containers and how much disk space each data folder uses."""
-    services.show_containers(settings)
+    print(services.list_containers(settings).rstrip())
     print(f"\nStorage in {settings.data_dir}")
     for folder in sorted(settings.data_dir.glob("*")):
-        print(f"  {folder.name:15} {storage.folder_size_gb(folder):6.2f} GB")
+        if folder.is_dir():
+            print(f"  {folder.name:15} {storage.folder_size_gb(folder):6.2f} GB")
 
 
 def clean(args: argparse.Namespace, settings: Settings) -> None:
@@ -210,9 +234,10 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
     if input("Type yes to continue: ").strip().lower() != "yes":
         print("Nothing was deleted.")
         return
-    if args.what != "pages":
-        services.stop_speech_server(settings)  # releases the model files
-    storage.delete_folders(folders)
+    with storage.recording_lock(settings):
+        if args.what != "pages":
+            services.stop_speech_server(settings)  # releases the model files
+        storage.delete_folders(folders)
     print("Deleted.")
 
 
@@ -273,13 +298,35 @@ def _print_event(event: pipeline.Event) -> None:
             assert_never(event)
 
 
-def _show_meters(recorder: audio.Recorder, max_seconds: float | None) -> None:
-    """Redraw the timer and level meters until Enter, Ctrl+C, the time limit or an error."""
+def _print_live(event: session.Event) -> None:
+    """Show what was said, or what changed in the notes."""
+    match event:
+        case live.NewLine(line):
+            print(report.format_transcript([line]), end="")
+        case live.NewNotes(before, page):
+            for change in report.format_changes(before, page.notes, page.them):
+                print(f"        >> {change}")
+        case live.Trouble(message):
+            print(f"  {message}")
+        case audio.Switched() | audio.Silent() | audio.HeardAgain():
+            print(f"  {session.describe(event)}")
+        case _:
+            _print_event(event)
+
+
+def _show_meters(
+    recorder: audio.Recorder, max_seconds: float | None, events: queue.Queue[session.Event]
+) -> None:
+    """Redraw the timer and level meters until Enter, Ctrl+C, the time limit or an error.
+    Lines and notes of a live call are printed above them."""
     enter_pressed = threading.Event()
     threading.Thread(target=_wait_for_enter, args=(enter_pressed,), daemon=True).start()
     try:
         while not enter_pressed.wait(REFRESH_SECONDS):
             elapsed = recorder.elapsed
+            while not events.empty():
+                print("\r" + " " * STATUS_WIDTH, end="\r")
+                _print_live(events.get())
             meters = "   ".join(
                 f"{side.lower()} [{_meter(track.level)}]"
                 for side, track in recorder.tracks.items()
@@ -322,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.set_defaults(run=run)
         return command
 
+    add("app", open_window, "Open the window")
     command = add("record", record, "Record a call, then transcribe and summarize it")
     command.add_argument(
         "--mic", type=int, metavar="N", help="microphone number from 'devices'"
@@ -332,6 +380,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     theirs.add_argument(
         "--speaker", type=int, metavar="N", help="speaker number from 'devices'"
+    )
+    command.add_argument(
+        "--live", action="store_true", help="show lines and notes during the call"
     )
     command.add_argument("--seconds", type=float, help="stop automatically after this long")
     command = add("process", process, "Redo the transcript and summary of a recording")

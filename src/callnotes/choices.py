@@ -1,0 +1,101 @@
+"""Choose the app, the speaker and the microphone, and say why.
+
+Only the window remembers choices. The command line uses its options, .env and Windows.
+"""
+
+import json
+import os
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from enum import StrEnum
+
+from callnotes.apps import CALL_APPS, App
+from callnotes.config import Settings
+from callnotes.models import CallNotesError
+from callnotes.sources import DeviceNames
+
+FILE = "choices.json"
+
+
+class Reason(StrEnum):
+    """Why something was chosen, as the window says it."""
+
+    LAST_TIME = "Same as last time."
+    SETTING = "From your settings."
+    WINDOWS = "Same as Windows."
+    CALL_APP = "Chosen because it is open."
+    EVERYTHING = "Everything you hear is recorded."
+
+
+@dataclass(frozen=True)
+class Remembered:
+    """What was chosen last. None means never, and "" means the first option: every app, or
+    whatever Windows uses."""
+
+    app: str | None = None
+    speaker: str | None = None
+    microphone: str | None = None
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A name to record, and why. "" stands for every app."""
+
+    name: str
+    reason: Reason
+
+
+def load(settings: Settings) -> Remembered:
+    """Read the last choices. A missing or damaged file means that there are none."""
+    try:
+        data = json.loads((settings.data_dir / FILE).read_text(encoding="utf-8"))
+        return Remembered(data["app"], data["speaker"], data["microphone"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return Remembered()
+
+
+def save(settings: Settings, choices: Remembered) -> None:
+    """Remember the choices for the next call."""
+    path = settings.data_dir / FILE
+    draft = path.with_suffix(".tmp")
+    try:
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        draft.write_text(json.dumps(asdict(choices), ensure_ascii=False), encoding="utf-8")
+        os.replace(draft, path)
+    except OSError as e:
+        raise CallNotesError(f"Cannot write {path}: {e.strerror}.") from e
+
+
+def choose_device(remembered: str | None, setting: str, devices: DeviceNames) -> Choice:
+    """Choose a microphone or speaker: the last one, else the setting, else Windows. One
+    that is not connected is passed over."""
+    if remembered in devices.names:
+        return Choice(remembered or "", Reason.LAST_TIME)
+    if setting and remembered is None:
+        matches = [name for name in devices.names if setting.lower() in name.lower()]
+        if len(matches) == 1:
+            return Choice(matches[0], Reason.SETTING)
+    return Choice(devices.default, Reason.WINDOWS)
+
+
+def choose_app(
+    remembered: str | None, setting: str, running: Sequence[App], in_call: set[str]
+) -> Choice:
+    """Choose the app: the last one, else the setting, else an open call app. The last one
+    counts even when it is closed, because it joins when it opens."""
+    if remembered is not None:
+        reason = Reason.LAST_TIME if remembered else Reason.EVERYTHING
+        return Choice(remembered, reason)
+    if setting:
+        wanted = setting.lower().removesuffix(".exe")
+        names = [app.name for app in running if wanted in app.name.lower()]
+        return Choice(names[0] if names else setting, Reason.SETTING)
+    if open_app := find_call_app(running, in_call):
+        return Choice(open_app, Reason.CALL_APP)
+    return Choice("", Reason.EVERYTHING)
+
+
+def find_call_app(running: Sequence[App], in_call: set[str]) -> str:
+    """Find an open call app, the one that uses a microphone first. "" if there is none."""
+    names = [app.name for app in running if app.name.lower() in CALL_APPS]
+    return next((name for name in names if name in in_call), names[0] if names else "")

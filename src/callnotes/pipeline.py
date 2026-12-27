@@ -7,7 +7,17 @@ from enum import Enum, auto
 
 from callnotes import report, services, storage
 from callnotes.config import Settings
-from callnotes.models import Lines, Page, PageId, Speaker
+from callnotes.models import (
+    Lines,
+    Note,
+    NoteId,
+    Notes,
+    Page,
+    PageId,
+    Quote,
+    Speaker,
+    requote,
+)
 from callnotes.page import build_page
 from callnotes.storage import Call
 from callnotes.store import OLD_SUMMARY, Store, call_info
@@ -47,15 +57,20 @@ OnEvent = Callable[[Event], None]
 
 
 def prepare_services(settings: Settings, on_event: OnEvent) -> None:
-    """Start Whisper, download its model if missing, and check the summary provider."""
+    """Start Whisper, and check the summary provider."""
+    prepare_speech(settings, on_event)
+    services.check_summary_provider(settings)
+    on_event(Stage.SERVICES_READY)
+
+
+def prepare_speech(settings: Settings, on_event: OnEvent) -> None:
+    """Start Whisper, and download its model if missing."""
     storage.create_data_folders(settings)
     on_event(Stage.STARTING_SERVICES)
     services.start_speech_server(settings)
     if not services.has_speech_model(settings):
         on_event(Stage.DOWNLOADING_SPEECH_MODEL)
         services.download_speech_model(settings)
-    services.check_summary_provider(settings)
-    on_event(Stage.SERVICES_READY)
 
 
 def write_notes(
@@ -85,33 +100,79 @@ def write_notes(
         lines,
         lambda number, total: on_event(SummarizingPart(number, total)),
     )
-    page = store.save(
-        replace(
-            before,
-            title=before.title if before.title_is_mine else result.title,
-            notes=result.notes,
-            blocks=tuple(block for block in before.blocks if block.id != OLD_SUMMARY),
+
+    # The page can be used meanwhile, so what was done to it since then is kept as well.
+    def finish(now: Page) -> Page:
+        """Put the new notes on the page as it is now."""
+        return replace(
+            now,
+            title=now.title if now.title_is_mine else result.title,
+            call=before.call,
+            notes=_merge(now.notes, result.notes, lines),
+            blocks=tuple(block for block in now.blocks if block.id != OLD_SUMMARY),
         )
-    )
-    _write_files(call, page, lines)
+
+    if store.has_page(before.id):
+        page = store.change(before.id, finish)
+    else:
+        _keep_old_text(call)
+        page = store.save(finish(before))
+    write_files(call, page, lines)
     if not settings.keep_audio:
         storage.delete_audio(call)
     return page
 
 
 def _page_before(store: Store, call: Call, app: str) -> Page:
-    """Return the page that a call already has, or an empty one."""
+    """Return the page that a call already has, or an empty one. The length is measured
+    again, because a page from during the call has an earlier one."""
     name = PageId(call.name)
-    if store.has_page(name):
-        return store.load(name)
-    return Page(name, call=call_info(call, app))
+    if not store.has_page(name):
+        return Page(name, call=call_info(call, app))
+    page = store.load(name)
+    return replace(page, call=call_info(call, page.call.app if page.call else app))
 
 
-def _write_files(call: Call, page: Page, lines: Lines) -> None:
-    """Write the page as Markdown and as a web page. Notes from before there were pages
-    exist only as text, so those are kept in history."""
-    if page.revision == 1 and call.notes.exists():
+def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
+    """Join the notes that the user touched with the newly made ones, which must not repeat
+    them. The quotes of the user's notes are looked up in the new transcript."""
+    mine = [note for note in now if note.is_mine]
+    said = {(note.content.kind, quote) for note in mine for quote in _new_quotes(note, lines)}
+    texts = {note.content.text.casefold() for note in mine}
+    merged = [replace(note, quotes=_new_quotes(note, lines)) for note in mine]
+    number = max((int(n.id[1:]) for n in mine if n.id[1:].isdecimal()), default=0)
+    for note in made:
+        is_repeated = note.content.text.casefold() in texts or any(
+            kind == note.content.kind and _overlap(quote, other)
+            for kind, quote in said
+            for other in note.quotes
+        )
+        if note.is_mine or is_repeated:
+            continue
+        number += 1
+        merged.append(replace(note, id=NoteId(f"i{number}")))
+    return tuple(merged)
+
+
+def _new_quotes(note: Note, lines: Lines) -> tuple[Quote, ...]:
+    """Look up a note's quotes in a new transcript, leaving out those that are gone."""
+    return tuple(found for quote in note.quotes if (found := requote(quote, lines)))
+
+
+def _overlap(one: Quote, other: Quote) -> bool:
+    """Whether two quotes mark the same words."""
+    is_same_line = (one.at, one.speaker) == (other.at, other.speaker)
+    return is_same_line and (one.text in other.text or other.text in one.text)
+
+
+def _keep_old_text(call: Call) -> None:
+    """Notes from before there were pages exist only as text, so those go to history."""
+    if call.notes.exists():
         call.history.mkdir(exist_ok=True)
         call.notes.replace(call.history / call.notes.name)
+
+
+def write_files(call: Call, page: Page, lines: Lines) -> None:
+    """Write the page as Markdown and as a web page."""
     call.notes.write_text(report.format_report(page, lines), encoding="utf-8")
     call.web_page.write_text(build_page(page, lines), encoding="utf-8")

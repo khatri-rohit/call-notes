@@ -12,8 +12,9 @@ from callnotes.config import PROJECT_ROOT, Settings
 from callnotes.models import CallNotesError
 
 
-def _compose(settings: Settings, *args: str) -> None:
-    """Run a Docker Compose command. Its output goes straight to the terminal.
+def _compose(settings: Settings, *args: str) -> str:
+    """Run a Docker Compose command and return what it wrote. If it fails, its last lines
+    become the error message, because a window has no terminal to show them.
 
     Our settings are passed as environment variables, which fill in compose.yaml.
     """
@@ -30,13 +31,25 @@ def _compose(settings: Settings, *args: str) -> None:
     }
     try:
         # Without its own stdin, Docker can freeze while we wait for Enter on ours.
-        subprocess.run(command, cwd=PROJECT_ROOT, env=env, check=True, stdin=subprocess.DEVNULL)
+        done = subprocess.run(
+            command,
+            cwd=PROJECT_ROOT,
+            env=env,
+            check=True,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
     except FileNotFoundError as e:
         raise CallNotesError("Docker is not installed, or not on the PATH.") from e
     except subprocess.CalledProcessError as e:
+        said = "\n".join((e.stderr or e.stdout or "").strip().splitlines()[-4:])
         raise CallNotesError(
-            "Docker reported an error (see above). Is Docker Desktop running?"
+            f"Docker reported an error. Is Docker Desktop running?\n{said}".strip()
         ) from e
+    return done.stdout
 
 
 def start_speech_server(settings: Settings) -> None:
@@ -49,9 +62,9 @@ def stop_speech_server(settings: Settings) -> None:
     _compose(settings, "down")
 
 
-def show_containers(settings: Settings) -> None:
-    """Print this project's containers and their state."""
-    _compose(settings, "ps", "--format", "table {{.Name}}\t{{.Status}}")
+def list_containers(settings: Settings) -> str:
+    """Return this project's containers and their state, as a table."""
+    return _compose(settings, "ps", "--format", "table {{.Name}}\t{{.Status}}")
 
 
 def has_speech_model(settings: Settings) -> bool:

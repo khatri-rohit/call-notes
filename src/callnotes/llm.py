@@ -9,6 +9,8 @@ from callnotes.models import CallNotesError
 
 LOCAL_CONTEXT_TOKENS = 16_384
 MAX_REPLY_TOKENS = 4_000
+CONNECT_SECONDS = 10
+REPLY_SECONDS = 1800  # a model on a slow PC needs long
 
 
 class ReplyTooLong(CallNotesError):
@@ -65,7 +67,7 @@ def _post(settings: Settings, path: str, payload: dict[str, Any]) -> Any:
         settings.summary_url + path,
         json=payload,
         headers=settings.summary_headers,
-        timeout=1800,
+        timeout=(CONNECT_SECONDS, REPLY_SECONDS),
     )
     if not response.ok:
         raise CallNotesError(

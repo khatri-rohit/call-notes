@@ -2,7 +2,8 @@
 
 import ctypes
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from functools import lru_cache
@@ -20,6 +21,18 @@ BROWSERS = {"arc", "brave", "chrome", "firefox", "msedge", "opera", "vivaldi"}
 # Parts of Windows that own windows or sounds but are not apps to record.
 _NOT_APPS = {"applicationframehost", "explorer", "shellexperiencehost", "textinputhost"}
 _SESSION_ACTIVE = 1
+# Found among open apps when nothing was chosen yet.
+CALL_APPS = (
+    "cliq",
+    "ms-teams",
+    "teams",
+    "zoom",
+    "slack",
+    "discord",
+    "webex",
+    "skype",
+    "whatsapp",
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +48,23 @@ class App:
     def is_browser(self) -> bool:
         """Whether recording it would include every open tab."""
         return self.name.lower() in BROWSERS
+
+
+@contextmanager
+def windows_audio() -> Iterator[None]:
+    """Let a new thread ask Windows about apps and devices. The main thread always can."""
+    comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+    try:
+        yield
+    finally:
+        comtypes.CoUninitialize()
+
+
+def apps_using_microphone() -> set[str]:
+    """Names of the programs that listen to a microphone right now, which means a call."""
+    names = _process_names()
+    sessions = _sound_sessions(EDataFlow.eCapture)
+    return {names[pid] for pid, is_active in sessions.items() if is_active and pid in names}
 
 
 def list_apps() -> list[App]:
@@ -200,11 +230,12 @@ def first_process(process: psutil.Process) -> psutil.Process:
     return same[-1] if same else process
 
 
-def _sound_sessions() -> dict[int, bool]:
-    """Processes in the volume mixer of any speaker, and whether each is playing."""
+def _sound_sessions(direction: EDataFlow = EDataFlow.eRender) -> dict[int, bool]:
+    """Processes in the volume mixer of any speaker, or using any microphone, and whether
+    each is active."""
     sounds: dict[int, bool] = {}
     speakers = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(
-        EDataFlow.eRender.value, DEVICE_STATE.ACTIVE.value
+        direction.value, DEVICE_STATE.ACTIVE.value
     )
     for index in range(speakers.GetCount()):
         manager = speakers.Item(index).Activate(

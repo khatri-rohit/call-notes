@@ -245,8 +245,8 @@ class AppStream:
                     failures += 1
                     if not self._connected.is_set() or failures > _MAX_RETRIES:
                         raise
-            elif not self._connected.is_set():
-                raise CallNotesError("it is no longer running")
+            else:
+                self._connected.set()  # it is not open yet, and joins when it is
             self._closing.wait(_CHECK_SECONDS)
 
     def _record_process(self, process_id: int) -> None:

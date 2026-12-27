@@ -69,9 +69,20 @@ def _transcribe_side(
         on_progress(speaker, offset, total)
         if wav.is_silent(chunk):
             continue
-        for start, text in group_words(request_words(settings, chunk)):
-            yield Utterance(offset + start, speaker, text)
+        yield from transcribe_piece(settings, speaker, offset, chunk)
     on_progress(speaker, total, total)
+
+
+def transcribe_piece(
+    settings: Settings,
+    speaker: Speaker,
+    offset: float,
+    piece: wav.Samples,
+    timeout: float = 1800,
+) -> list[Utterance]:
+    """Transcribe one piece of a recording that starts `offset` seconds into it."""
+    words = request_words(settings, piece, timeout)
+    return [Utterance(offset + start, speaker, text) for start, text in group_words(words)]
 
 
 def split_audio(samples: wav.Samples) -> Iterator[tuple[int, wav.Samples]]:
@@ -94,7 +105,7 @@ def split_audio(samples: wav.Samples) -> Iterator[tuple[int, wav.Samples]]:
     yield start, samples[start:]
 
 
-def request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
+def request_words(settings: Settings, chunk: wav.Samples, timeout: float = 1800) -> list[Word]:
     """Send one chunk to Whisper and return its words with their times."""
     form = {
         "model": settings.speech_model,
@@ -110,7 +121,7 @@ def request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
         f"{settings.speech_url}/v1/audio/transcriptions",
         data=form,
         files={"file": ("audio.wav", wav.encode(wav.raise_volume(chunk)), "audio/wav")},
-        timeout=1800,
+        timeout=timeout,
     )
     response.raise_for_status()
     segments: list[Segment] = response.json()["segments"] or []

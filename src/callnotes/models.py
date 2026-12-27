@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from difflib import SequenceMatcher
 from enum import StrEnum
 from typing import ClassVar, NewType
 
@@ -25,6 +26,14 @@ class Utterance:
 
     start: float
     speaker: Speaker
+    text: str
+
+
+@dataclass(frozen=True)
+class Change:
+    """Something that changed in the recording, such as another microphone."""
+
+    at: float
     text: str
 
 
@@ -95,14 +104,94 @@ class Note:
 
 @dataclass(frozen=True)
 class TextBlock:
-    """A piece of text on a page."""
+    """A piece of text on a page, or a message that is ready to be sent."""
 
+    kind: ClassVar[str] = "text"
     id: BlockId
     text: str
+    title: str = ""
+    is_message: bool = False
 
 
-# Tables, diagrams and charts join in phase 3.
-Block = TextBlock
+@dataclass(frozen=True)
+class TableBlock:
+    """A table. Every row has as many cells as there are columns."""
+
+    kind: ClassVar[str] = "table"
+    id: BlockId
+    title: str
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+class NodeKind(StrEnum):
+    """What a box in a diagram stands for, which decides its shape."""
+
+    START = "start"
+    STEP = "step"
+    DECISION = "decision"
+    END = "end"
+    USER = "user"
+    APP = "app"
+    SERVICE = "service"
+    DATABASE = "database"
+    QUEUE = "queue"
+    EXTERNAL = "external"
+
+
+@dataclass(frozen=True)
+class Node:
+    """One box in a diagram. The user can drag it away from where the app puts it."""
+
+    id: str
+    label: str
+    kind: NodeKind = NodeKind.STEP
+    moved_x: float = 0.0
+    moved_y: float = 0.0
+
+
+@dataclass(frozen=True)
+class Edge:
+    """An arrow between two boxes, named by their ids."""
+
+    source: str
+    target: str
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class DiagramBlock:
+    """A flowchart or a system diagram. Every arrow joins two boxes that exist."""
+
+    kind: ClassVar[str] = "diagram"
+    id: BlockId
+    title: str
+    nodes: tuple[Node, ...]
+    edges: tuple[Edge, ...]
+
+
+@dataclass(frozen=True)
+class ChartPoint:
+    """One value in a chart."""
+
+    label: str
+    value: float
+    is_marked: bool = False
+
+
+@dataclass(frozen=True)
+class ChartBlock:
+    """A chart with bars or a line."""
+
+    kind: ClassVar[str] = "chart"
+    id: BlockId
+    title: str
+    is_line: bool
+    unit: str
+    points: tuple[ChartPoint, ...]
+
+
+Block = TextBlock | TableBlock | DiagramBlock | ChartBlock
 
 
 @dataclass(frozen=True)
@@ -132,6 +221,8 @@ Lines = Sequence[Utterance]
 Notes = tuple[Note, ...]
 
 # Models often write a curly quotation mark as a straight one. Same length, so positions match.
+REQUOTE_SECONDS = 20  # a line of the full pass can begin this much earlier
+REQUOTE_SHARE = 0.6  # of the words must still be there
 _STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 
 
@@ -149,6 +240,32 @@ def quote_from(line: Utterance, words: str) -> Quote | None:
     if not found:
         return None
     return Quote(line.start, line.speaker, line.text[found.start() : found.end()])
+
+
+def requote(quote: Quote, lines: Lines) -> Quote | None:
+    """Find a quote again after the call was transcribed anew, which can change a few words
+    and move a line by some seconds. None means that it is no longer there."""
+    near = [
+        line
+        for line in lines
+        if line.speaker is quote.speaker and -REQUOTE_SECONDS < line.start - quote.at < 10
+    ]
+    near.sort(key=lambda line: abs(line.start - quote.at))
+    for line in near:
+        if exact := quote_from(line, quote.text):
+            return exact
+    wanted = re.findall(r"\w+", quote.text.lower())
+    for line in near:
+        words = list(re.finditer(r"\w+", line.text))
+        spoken = [word.group().lower() for word in words]
+        matcher = SequenceMatcher(None, wanted, spoken, autojunk=False)
+        blocks = [block for block in matcher.get_matching_blocks() if block.size]
+        if sum(block.size for block in blocks) >= REQUOTE_SHARE * len(wanted) > 0:
+            first, last = words[blocks[0].b], words[blocks[-1].b + blocks[-1].size - 1]
+            text = line.text[first.start() : last.end()]
+            if len(text) <= 2 * len(quote.text):
+                return Quote(line.start, line.speaker, text)
+    return None
 
 
 def make_task(owner: str, text: str, deadline: str) -> Task:

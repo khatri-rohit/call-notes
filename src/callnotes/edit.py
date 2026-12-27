@@ -1,0 +1,175 @@
+"""What the user can do to a page without the model. Each function returns a changed page.
+
+A note that the user touched is theirs, so the model may not change it any more.
+"""
+
+from collections.abc import Callable
+from dataclasses import replace
+
+from callnotes.models import (
+    Block,
+    BlockId,
+    CallNotesError,
+    Content,
+    DiagramBlock,
+    Edge,
+    Node,
+    Note,
+    NoteId,
+    Page,
+    Point,
+    Speaker,
+    Task,
+    TextBlock,
+)
+
+
+def rename(page: Page, title: str) -> Page:
+    """Give the page another title. A blank one lets the app choose again."""
+    title = title.strip()
+    return replace(page, title=title or page.title, title_is_mine=bool(title))
+
+
+def rename_other(page: Page, name: str) -> Page:
+    """Name the other person, everywhere on the page."""
+    return replace(page, them=name.strip() or Speaker.THEM.value)
+
+
+def tick(page: Page, note: NoteId, done: bool) -> Page:
+    """Mark a task as done, or not."""
+
+    def change(content: Content) -> Content:
+        """Only a task can be done."""
+        return replace(content, done=done) if isinstance(content, Task) else content
+
+    return _change_note(page, note, change)
+
+
+def rewrite(page: Page, note: NoteId, text: str) -> Page:
+    """Correct what a note says. A blank text removes the note."""
+    text = " ".join(text.split())
+    if not text:
+        return remove_note(page, note)
+    return _change_note(page, note, lambda content: replace(content, text=text))
+
+
+def set_deadline(page: Page, note: NoteId, deadline: str) -> Page:
+    """Correct the deadline of a task."""
+
+    def change(content: Content) -> Content:
+        """Only a task has one. The user's correction is no change of plan."""
+        if not isinstance(content, Task):
+            return content
+        return replace(content, deadline=deadline.strip(), earlier_deadline="")
+
+    return _change_note(page, note, change)
+
+
+def add_note(page: Page, text: str) -> Page:
+    """Add a note that the user typed during a call."""
+    numbers = (int(n.id[1:]) for n in page.notes if n.id[1:].isdecimal())
+    new = Note(NoteId(f"i{max(numbers, default=0) + 1}"), Point(text.strip()), is_mine=True)
+    return replace(page, notes=(*page.notes, new))
+
+
+def remove_note(page: Page, note: NoteId) -> Page:
+    """Take a note off the page."""
+    return replace(page, notes=tuple(n for n in page.notes if n.id != note))
+
+
+def new_block_id(page: Page) -> BlockId:
+    """Return an id that no block of this page has."""
+    numbers = (int(b.id[1:]) for b in page.blocks if b.id[1:].isdecimal())
+    return BlockId(f"b{max(numbers, default=0) + 1}")
+
+
+def add_block(page: Page, block: Block) -> Page:
+    """Put a block at the end of the page."""
+    return replace(page, blocks=(*page.blocks, block))
+
+
+def find_block(page: Page, block: BlockId) -> Block:
+    """Return a block, or fail if it is gone."""
+    for candidate in page.blocks:
+        if candidate.id == block:
+            return candidate
+    raise CallNotesError("This part is no longer on the page.")
+
+
+def replace_block(page: Page, block: Block) -> Page:
+    """Put a changed block where the old one was."""
+    find_block(page, block.id)
+    return replace(page, blocks=tuple(block if b.id == block.id else b for b in page.blocks))
+
+
+def put_block(page: Page, block: Block, *, is_new: bool) -> Page:
+    """Add a new block, with an id of its own, or put a changed one in its place."""
+    if is_new:
+        return add_block(page, replace(block, id=new_block_id(page)))
+    return replace_block(page, block)
+
+
+def remove_block(page: Page, block: BlockId) -> Page:
+    """Take a block off the page."""
+    return replace(page, blocks=tuple(b for b in page.blocks if b.id != block))
+
+
+def write_text(page: Page, block: BlockId, text: str) -> Page:
+    """Correct a block of text."""
+    old = find_block(page, block)
+    if not isinstance(old, TextBlock):
+        raise CallNotesError("Only text can be written directly.")
+    return replace_block(page, replace(old, text=text.strip()))
+
+
+def rename_node(page: Page, block: BlockId, node: str, label: str) -> Page:
+    """Write something else in a box."""
+    label = " ".join(label.split())
+    return _change_node(page, block, node, lambda n: replace(n, label=label or n.label))
+
+
+def move_node(page: Page, block: BlockId, node: str, x: float, y: float) -> Page:
+    """Remember how far a box was dragged from its place."""
+    return _change_node(page, block, node, lambda n: replace(n, moved_x=x, moved_y=y))
+
+
+def remove_node(page: Page, block: BlockId, node: str) -> Page:
+    """Remove a box and join what came before it to what came after it."""
+    old = _diagram(page, block)
+    into = [e for e in old.edges if e.target == node and e.source != node]
+    out = [e for e in old.edges if e.source == node and e.target != node]
+    edges = [e for e in old.edges if node not in (e.source, e.target)]
+    for before in into:
+        for after in out:
+            ends = (before.source, after.target)
+            if ends[0] != ends[1] and ends not in [(e.source, e.target) for e in edges]:
+                edges.append(Edge(*ends, before.label or after.label))
+    nodes = tuple(n for n in old.nodes if n.id != node)
+    if not nodes:
+        return remove_block(page, block)
+    return replace_block(page, replace(old, nodes=nodes, edges=tuple(edges)))
+
+
+def _change_note(page: Page, note: NoteId, change: Callable[[Content], Content]) -> Page:
+    """Change one note and make it the user's. It stays the same if nothing changes."""
+    notes = []
+    for old in page.notes:
+        content = change(old.content) if old.id == note else old.content
+        is_changed = content != old.content
+        notes.append(replace(old, content=content, is_mine=True) if is_changed else old)
+    return replace(page, notes=tuple(notes))
+
+
+def _diagram(page: Page, block: BlockId) -> DiagramBlock:
+    """Return a block that must be a diagram."""
+    found = find_block(page, block)
+    if not isinstance(found, DiagramBlock):
+        raise CallNotesError("This part is not a diagram.")
+    return found
+
+
+def _change_node(page: Page, block: BlockId, node: str, change: Callable[[Node], Node]) -> Page:
+    """Change one box of a diagram."""
+    old = _diagram(page, block)
+    nodes = tuple(change(n) if n.id == node else n for n in old.nodes)
+    return replace_block(page, replace(old, nodes=nodes))

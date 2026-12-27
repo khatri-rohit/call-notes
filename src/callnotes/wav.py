@@ -9,6 +9,7 @@ import numpy as np
 import numpy.typing as npt
 
 SAMPLE_RATE = 16_000
+HEADER_BYTES = 44  # before the first sample, in the files written here
 SILENCE_LEVEL = 30  # quieter than this counts as silence; the maximum is 32767
 
 # Quiet audio is raised until its loudest moments reach this level.
