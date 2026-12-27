@@ -126,11 +126,11 @@ class Api:
     @_safe
     def end_call(self) -> Data:
         """End the call, and improve its notes from the full recording in the background."""
-        page = self._on_audio(self._end_call)
-        if page is None:
+        ended = self._on_audio(self._end_call)
+        if ended is None:
             return {"error": "No call is running."}
-        self._improve(page)
-        return self._describe(page)
+        self._improve(ended.page, ended.picked.app)
+        return self._describe(ended.page)
 
     # --- a page
 
@@ -345,13 +345,13 @@ class Api:
             self._speech = None
         self._state = self._idle().start(self._picked(), self._on_call_event)
 
-    def _end_call(self) -> PageId | None:
-        """End the call, if there is one."""
+    def _end_call(self) -> InCall | None:
+        """End the call, if there is one, and return what it was."""
         state = self._state
         if not isinstance(state, InCall):
             return None
         self._state = state.stop()
-        return state.page
+        return state
 
     def _on_call_event(self, event: session.Event) -> None:
         """Tell the window what happened in the call."""
@@ -388,17 +388,18 @@ class Api:
             "page": page_view(self._store, PageInfo(page.id, Kind.PAGE, page), is_live=True)
         }
 
-    def _improve(self, page: PageId) -> None:
-        """Queue the full pass of a call."""
+    def _improve(self, page: PageId, app: str = "") -> None:
+        """Queue the full pass of a call. A call without live notes has no page yet that
+        knows its app."""
         folder = self._store.folder(page)
         if page in self._improving:
             return
         if not all(folder.audio(speaker).exists() for speaker in Speaker):
             raise CallNotesError("The recording of this call is gone.")
         self._improving.add(page)
-        self._passes.submit(self._run_full_pass, page)
+        self._passes.submit(self._run_full_pass, page, app)
 
-    def _run_full_pass(self, page: PageId) -> None:
+    def _run_full_pass(self, page: PageId, app: str) -> None:
         """Make transcript and notes from the full recording, and tell the window."""
 
         def show(event: pipeline.Event) -> None:
@@ -407,7 +408,8 @@ class Api:
 
         problem = ""
         try:
-            if pipeline.write_notes(self._settings, self._store.folder(page), show) is None:
+            folder = self._store.folder(page)
+            if pipeline.write_notes(self._settings, folder, show, app) is None:
                 problem = "Nobody spoke in this recording."
         except Exception as e:
             problem = f"The notes could not be improved. Your recording is safe. {e}"

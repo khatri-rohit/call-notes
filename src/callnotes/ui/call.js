@@ -55,10 +55,11 @@ function notesHtml() {
     return notes.length ? `<section><h2>${esc(h)}</h2>${notes.map(item).join('')}</section>` : '';
   }).join('');
   const add = isLive() ? '' : '<button class="quiet" id="add-note">Add a note</button>';
+  const unheard = p.unheard && !p.is_improving ? `<p style="margin-bottom:34px"><span class="hint problem">${esc(p.unheard)}</span></p>` : '';
   if (!p.notes.length) return isLive()
     ? '<p class="soft" style="font-size:21px">Listening. What matters will appear here.</p>'
-    : `<p class="soft">${p.is_improving ? 'The notes are being written.' : 'There are no notes.'}</p>${add}`;
-  return `${isLive() ? '' : lede()}<div class="cols"><div>${groups([mine, theirs])}</div><div>${groups(rest)}${add}</div></div>`;
+    : `${unheard}<p class="soft">${p.is_improving ? 'The notes are being written.' : 'There are no notes.'}</p>${add}`;
+  return `${unheard}${isLive() ? '' : lede()}<div class="cols"><div>${groups([mine, theirs])}</div><div>${groups(rest)}${add}</div></div>`;
 }
 function talkHtml() {
   const p = s.page, rows = p.lines.map((l, i) => [l.start, rowOf(l, i)]);

@@ -11,12 +11,13 @@ from typing import Any
 from callnotes import report
 from callnotes.apps import App
 from callnotes.choices import Choice
-from callnotes.models import Page, Speaker, Task
+from callnotes.models import Lines, Page, Speaker, Task
 from callnotes.sources import DeviceNames
 from callnotes.storage import NAME_FORMAT, STAMP_LENGTH
 from callnotes.store import Kind, PageInfo, Store, page_to_data
 
 Data = dict[str, Any]
+FEW_WORDS = 5  # fewer in a whole call mean that this side was not really recorded
 
 
 def page_view(store: Store, info: PageInfo, *, is_live: bool = False) -> Data:
@@ -39,6 +40,7 @@ def page_view(store: Store, info: PageInfo, *, is_live: bool = False) -> Data:
     page = info.page
     data = page_to_data(page)
     seconds = page.call.seconds if page.call else 0
+    lines = store.load_lines(page.id)
     return view | {
         "heading": report.heading(page),
         "title": page.title,
@@ -58,9 +60,30 @@ def page_view(store: Store, info: PageInfo, *, is_live: bool = False) -> Data:
             for note, content in zip(data["notes"], page.notes, strict=True)
         ],
         "blocks": data["blocks"],
-        "lines": [asdict(line) for line in store.load_lines(page.id)],
+        "lines": [asdict(line) for line in lines],
+        "unheard": "" if is_live else unheard(page, lines),
         "changes": [asdict(change) for change in store.load_changes(page.id)],
     }
+
+
+def unheard(page: Page, lines: Lines) -> str:
+    """Say so when a side of a call was silent, which usually means the wrong app or device.
+    Without notes, that also explains why there are none."""
+    if not page.call:
+        return ""
+    count = dict.fromkeys(Speaker, 0)
+    for line in lines:
+        count[line.speaker] += len(line.text.split())
+    amount = {side: "Almost nothing" if words else "Nothing" for side, words in count.items()}
+    sentences = []
+    if count[Speaker.THEM] < FEW_WORDS:
+        name = page.call.app or "the other side"
+        sentences.append(
+            f"{amount[Speaker.THEM]} was heard from {name}. Was that where you heard the call?"
+        )
+    if count[Speaker.ME] < FEW_WORDS and not page.notes:
+        sentences.append(f"{amount[Speaker.ME]} was heard from your microphone.")
+    return " ".join(sentences)
 
 
 def list_view(pages: Sequence[PageInfo], today: date) -> list[Data]:

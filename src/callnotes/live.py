@@ -34,6 +34,11 @@ SHORTEST_WINDOWS = 2  # less loud than this is a click
 NOISE_WINDOWS = 300  # how far back the noise of the room is measured
 QUIETEST_SPEECH = 40.0
 LOUDEST_NOISE = 1_500.0
+# Whisper invents words in a quiet piece of noise, because it is made louder first. In seven
+# real calls, nothing below this loudness was speech, nor anything far below the speaker's own
+# voice. What is left out here is still in the recording, so the full pass hears it.
+QUIETEST_PIECE = 300.0
+QUIETEST_SHARE = 0.1
 
 POLL_SECONDS = 0.2
 LATE_SECONDS = 1.0  # Windows sends nothing while an app is quiet, which is a pause too
@@ -166,6 +171,7 @@ class Follower:
         """Follow this file from its beginning."""
         self._path = path
         self._cutter = Cutter()
+        self._loudest = 0.0
 
     def read(self, elapsed: float) -> list[Piece]:
         """Return the pieces that ended since last time. `elapsed` is the time since the
@@ -177,7 +183,13 @@ class Follower:
         is_late = elapsed - self._cutter.position / wav.SAMPLE_RATE > LATE_SECONDS
         if is_late and self._cutter.is_speaking and (piece := self._cutter.end_piece()):
             pieces.append(piece)
-        return pieces
+        return [piece for piece in pieces if self._is_loud_enough(piece)]
+
+    def _is_loud_enough(self, piece: Piece) -> bool:
+        """Whether this can be the speaker, and not only the noise of the room."""
+        loudness = wav.loudness(piece.samples)
+        self._loudest = max(self._loudest, loudness)
+        return loudness >= max(QUIETEST_PIECE, QUIETEST_SHARE * self._loudest)
 
 
 class Live:

@@ -202,7 +202,10 @@ def test_prompt_uses_name_and_language(tmp_path: Path) -> None:
     changed = {"CALLNOTES_YOUR_NAME": "Sam", "CALLNOTES_SUMMARY_LANGUAGE": "Hindi"}
     prompt = build_prompt(load_settings(tmp_path, changed))
     assert "is called Sam" in prompt and "in Hindi" in prompt
-    assert "is called" not in build_prompt(load_settings(tmp_path, {}))
+    plain = build_prompt(load_settings(tmp_path, {}))
+    assert "is called" not in plain and "mishears" not in plain
+    terms = {"CALLNOTES_VOCABULARY": "Priya, Kubernetes"}
+    assert "Priya, Kubernetes" in build_prompt(load_settings(tmp_path, terms))
 
 
 def test_long_call_is_split_without_losing_lines() -> None:

@@ -88,6 +88,18 @@ def test_silence_that_windows_does_not_send_ends_a_piece(tmp_path: Path) -> None
         assert piece.start / RATE == pytest.approx(2.7, abs=0.11)
 
 
+def test_noise_of_the_room_is_not_sent(tmp_path: Path) -> None:
+    """Whisper wrote "Thank you" for it. A quiet voice must still be heard, but not a sound
+    that is far below that voice."""
+    path = tmp_path / "me.wav"
+    parts = [sound(2, 0), sound(1, 60), sound(2, 0), sound(1, 400), sound(2, 0)]
+    parts += [sound(1, 6000), sound(2, 0), sound(1, 150), sound(2, 0)]
+    with wav.open_writer(path) as writer:
+        writer.writeframes(np.concatenate(parts).tobytes())
+    starts = [piece.start / RATE for piece in Follower(path).read(14.0)]
+    assert starts == pytest.approx([4.7, 7.7], abs=0.11)
+
+
 def wait_for(condition: Callable[[], bool]) -> None:
     """Wait until something happened on another thread."""
     end = time.monotonic() + 5

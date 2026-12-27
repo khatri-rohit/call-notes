@@ -106,7 +106,8 @@ def write_notes(
         """Put the new notes on the page as it is now."""
         return replace(
             now,
-            title=now.title if now.title_is_mine else result.title,
+            # Of a call without notes, the model can only say that there was nothing.
+            title=now.title if now.title_is_mine else result.title if result.notes else "",
             call=before.call,
             notes=_merge(now.notes, result.notes, lines),
             blocks=tuple(block for block in now.blocks if block.id != OLD_SUMMARY),

@@ -32,7 +32,7 @@ from callnotes.models import (
 )
 from callnotes.session import Idle, InCall, describe
 from callnotes.store import Store
-from callnotes.view import Data, day
+from callnotes.view import Data, day, unheard
 from callnotes.window import UI, Api
 
 ME, THEM = Speaker.ME, Speaker.THEM
@@ -206,6 +206,36 @@ def test_full_pass_keeps_touched_notes_without_repeating_them() -> None:
     assert requote(QUOTE, [Utterance(40, ME, LINES[0].text)]) is None
     assert requote(QUOTE, [Utterance(1, THEM, LINES[0].text)]) is None
     assert requote(QUOTE, [Utterance(1, ME, "Something else was said here.")]) is None
+
+
+def test_silent_side_is_said_plainly() -> None:
+    """A silent recording once looked like a call in which nothing important was said."""
+    page = Page(NAME, call=CallInfo("Cursor", None, 40))
+    few = [Utterance(0, THEM, "Yeah,"), Utterance(2, ME, "Yes, that is a long story.")]
+    assert unheard(page, few).startswith("Almost nothing was heard from Cursor.")
+    assert "microphone" in unheard(page, []) and "Nothing was heard from Cursor" in unheard(
+        page, []
+    )
+    both = [*few, Utterance(5, THEM, "This is what we built so far.")]
+    assert unheard(page, both) == ""
+    # Listening to a talk without saying a word is fine when there are notes.
+    assert unheard(replace(page, notes=(SEND,)), both[2:]) == ""
+    assert unheard(Page(NAME), []) == ""
+
+
+def test_app_is_remembered_without_live_notes(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise nobody can tell later which app was silent."""
+    given: list[str] = []
+
+    def write(_settings: Settings, _call: Any, _on_event: Any, app: str) -> None:
+        """Note the app instead of making notes."""
+        given.append(app)
+
+    monkeypatch.setattr(pipeline, "write_notes", write)
+    api._run_full_pass(NAME, "Cursor")
+    assert given == ["Cursor"]
 
 
 def test_recording_events_are_short_sentences() -> None:

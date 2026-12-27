@@ -119,8 +119,6 @@ def request_words(settings: Settings, chunk: wav.Samples, timeout: float = 1800)
     }
     if settings.language:
         form["language"] = settings.language
-    if settings.vocabulary:
-        form["hotwords"] = settings.vocabulary  # makes Whisper favour these words
     response = requests.post(
         f"{settings.speech_url}/v1/audio/transcriptions",
         data=form,

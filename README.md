@@ -233,7 +233,7 @@ a recording starts.
 | `SPEECH_DEVICE`         | `cuda` for an NVIDIA GPU, `cpu` for any PC (much slower)                 |
 | `SPEECH_MODEL`          | Whisper model in faster-whisper format                                   |
 | `LANGUAGE`              | Language spoken, such as `en` or `hi`. Blank detects it                  |
-| `VOCABULARY`            | Names and terms that get misheard, separated by commas                   |
+| `VOCABULARY`            | Names and terms that get misheard, separated by commas. The notes then spell them right |
 | `SPEECH_PORT`           | Port of the speech container. Change it if 8010 is taken                 |
 | `SPEECH_MEMORY`         | Most memory the speech container may use                                 |
 | `SPEECH_IDLE_SECONDS`   | Idle time before the speech model leaves the GPU. `stop` frees it at once |

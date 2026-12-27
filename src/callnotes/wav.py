@@ -43,11 +43,15 @@ def encode(samples: Samples) -> bytes:
     return buffer.getvalue()
 
 
+def loudness(samples: Samples) -> float:
+    """How loud the loudest moments are, without the few that may be a click."""
+    return float(np.percentile(np.abs(samples.astype(np.float32)), SPEECH_PERCENTILE))
+
+
 def raise_volume(samples: Samples) -> Samples:
     """Make quiet speech louder, because Whisper mishears it more often. Speech that is
     already loud stays as it is."""
-    loudness = float(np.percentile(np.abs(samples.astype(np.float32)), SPEECH_PERCENTILE))
-    gain = min(SPEECH_LEVEL / max(loudness, 1.0), MAX_GAIN)
+    gain = min(SPEECH_LEVEL / max(loudness(samples), 1.0), MAX_GAIN)
     if gain <= 1:
         return samples
     louder: Samples = np.clip(samples * gain, -32768, 32767).astype(np.int16)

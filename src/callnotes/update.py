@@ -145,13 +145,18 @@ def split_lines(lines: Lines) -> Iterator[tuple[int, int]]:
 
 
 def build_prompt(settings: Settings) -> str:
-    """Add the language of the notes and the reader's name to the prompt."""
+    """Add the language of the notes, the reader's name and known terms to the prompt."""
     rules = [
         f"- Write title, text and deadline in {settings.summary_language}, whatever language "
         "was spoken. Never translate a quote."
     ]
     if name := settings.your_name:
         rules.append(f'- The reader is called {name}, so a task for {name} is owned by "Me".')
+    if terms := settings.vocabulary:
+        rules.append(
+            f"- Speech recognition mishears these: {terms}. Where a similar word clearly means "
+            "one of them, spell it this way in title and text. Never change a quote for this."
+        )
     return "\n".join([PROMPT, *rules])
 
 
