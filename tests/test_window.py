@@ -1,0 +1,217 @@
+"""Tests for what the window asks and gets, without a window, devices or a model."""
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from callnotes import audio, live, pipeline, report, window
+from callnotes.config import Settings, load_settings
+from callnotes.desktop import CallWatcher
+from callnotes.models import (
+    BlockId,
+    CallInfo,
+    Change,
+    Decision,
+    Note,
+    NoteId,
+    Page,
+    PageId,
+    Point,
+    Quote,
+    Speaker,
+    Task,
+    TextBlock,
+    Utterance,
+    requote,
+)
+from callnotes.session import Idle, InCall, describe
+from callnotes.store import Store
+from callnotes.view import Data, day
+from callnotes.window import UI, Api
+
+ME, THEM = Speaker.ME, Speaker.THEM
+NAME = PageId("2026-01-05_101500")
+LINES = [Utterance(1.0, ME, "I will send the pricing text by Tuesday.")]
+QUOTE = Quote(1.0, ME, "send the pricing text by Tuesday")
+SEND = Note(NoteId("i1"), Task("Send text", ME, "Tuesday"), (QUOTE,))
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    """Settings with a temporary data folder that holds one finished call."""
+    settings = load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)})
+    store = Store(settings)
+    notes = (SEND, Note(NoteId("i2"), Decision("Launch <b>")))
+    store.save(Page(NAME, "Launch", call=CallInfo("Cliq", None, 60), notes=notes))
+    store.save_lines(NAME, LINES)
+    store.add_change(NAME, Change(3, "Now using Laptop."))
+    return settings
+
+
+@pytest.fixture
+def events() -> list[Data]:
+    """What was sent to the window."""
+    return []
+
+
+@pytest.fixture
+def api(settings: Settings, events: list[Data]) -> Api:
+    """What the window can call."""
+    return Api(settings, events.append)
+
+
+def test_page_reaches_the_window_complete(api: Api) -> None:
+    """Everything must be plain data, since it travels as JSON."""
+    page = json.loads(json.dumps(api.open(NAME)))["page"]
+    assert page["state"] == "page" and page["headings"][0] == "For me"
+    assert [note["group"] for note in page["notes"]] == ["For me", "Decided"]
+    assert page["notes"][0]["quotes"][0]["at"] == page["lines"][0]["start"]
+    assert page["changes"][0]["text"] == "Now using Laptop."
+    assert page["opening"][0] == ["Launch <b>", True]
+    listed = json.loads(json.dumps(api.pages("launch pricing")))["pages"]
+    assert [item["heading"] for item in listed] == ["Launch"]
+
+
+def test_changes_are_saved_with_their_text_files_and_can_be_undone(
+    api: Api, settings: Settings
+) -> None:
+    """notes.md must never show something else than the page."""
+    assert api.tick(NAME, "i1", True)["page"]["notes"][0]["content"]["done"]
+    markdown = Store(settings).folder(NAME).notes
+    assert "Send text (Tuesday, done)" in markdown.read_text(encoding="utf-8")
+    assert api.rename_other(NAME, "Asha")["page"]["headings"][1] == "For Asha"
+    assert api.undo(NAME)["page"]["them"] == "Them"
+    assert not api.undo(NAME)["page"]["notes"][0]["content"]["done"]
+    assert "error" in api.undo(NAME)
+    assert "done" not in markdown.read_text(encoding="utf-8")
+
+
+def test_problem_is_an_answer_and_not_a_crash(api: Api) -> None:
+    """The window shows it. Requests about pages outside the data folder are refused."""
+    for answer in (
+        api.open("missing"),
+        api.open("../calls"),
+        api.improve(NAME),
+        api.end_call(),
+    ):
+        assert answer["error"]
+    assert api.call_state() == {"call": None}
+
+
+def test_request_is_impossible_during_a_call(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """InCall has no way to ask, so nothing that is said in a call can become a command."""
+    assert not hasattr(InCall, "ask") and not hasattr(InCall, "listen")
+    monkeypatch.setattr(api, "_state", object.__new__(InCall))
+    assert "after the call" in api.ask(NAME, "draw it")["error"]
+    assert "after the call" in api.listen()["error"]
+
+
+def test_answer_of_a_request_does_not_undo_what_happened_meanwhile(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user can tick a task while the model is thinking."""
+    from callnotes import session
+
+    def slow(_: Settings, page: Page, *_rest: Any) -> TextBlock:
+        """Change the page before answering."""
+        Store(settings).change(page.id, lambda p: replace(p, title="Changed"))
+        return TextBlock(BlockId("b1"), "answer")
+
+    monkeypatch.setattr(session, "ask", slow)
+    page = Idle(settings).ask(NAME, "x", None)
+    assert page.title == "Changed" and len(page.blocks) == 1
+
+
+def test_every_event_and_kind_is_known_to_the_window(
+    api: Api, events: list[Data], settings: Settings
+) -> None:
+    """Python and the web page must agree on their words."""
+    page = Store(settings).load(NAME)
+    for event in (
+        live.NewLine(LINES[0]),
+        live.NewNotes((), page),
+        live.Trouble("x"),
+        audio.Silent(ME),
+        audio.HeardAgain(ME),
+        audio.Switched(ME, "Laptop", True),
+        pipeline.Stage.STARTING_SERVICES,
+    ):
+        api._on_call_event(event)
+    json.dumps(events)
+    assert events[1]["new"] == ["i1", "i2"]
+    script = "".join(path.read_text(encoding="utf-8") for path in UI.glob("*.js"))
+    source = Path(window.__file__).read_text(encoding="utf-8")
+    desktop = Path(window.__file__).with_name("desktop.py").read_text(encoding="utf-8")
+    for name in set(re.findall(r'"type": "(\w+)"', source + desktop)):
+        assert f"case '{name}'" in script, name
+    called = re.findall(r"api\('(\w+)'|change\('(\w+)'|pywebview\.api\.(\w+)\(", script)
+    for name in {name for names in called for name in names if name}:
+        assert callable(getattr(Api, name, None)), name
+
+
+def test_window_loads_nothing_from_the_internet() -> None:
+    """The fonts are part of the app."""
+    for path in (*UI.glob("*.html"), *UI.glob("*.css"), *UI.glob("*.js")):
+        assert not re.search(r"https?://", path.read_text(encoding="utf-8")), path
+    css = (UI / "style.css").read_text(encoding="utf-8")
+    fonts = re.findall(r'url\("(.+?)"\)', css)
+    assert len(fonts) == 2 and all((UI / font).exists() for font in fonts)
+
+
+def test_each_call_is_offered_once() -> None:
+    """A browser that uses the microphone is no call app, and a recorded call needs no offer."""
+    watcher = CallWatcher()
+    steps: list[tuple[set[str], bool, str | None]] = [
+        ({"chrome"}, False, None),
+        ({"chrome", "Cliq"}, False, "Cliq"),
+        ({"Cliq"}, False, None),
+        (set(), False, None),
+        ({"Cliq"}, True, None),
+        ({"Cliq"}, False, None),
+    ]
+    for using, is_recording, expected in steps:
+        assert watcher.new_call(using, is_recording=is_recording) == expected
+
+
+def test_day_is_short_and_clear() -> None:
+    """The year appears only when it is another one."""
+    today = date(2026, 1, 5)
+    names = ["2026-01-05_1", "2026-01-04_101500-page", "2026-01-02_101500", "2025-12-24_101500"]
+    shown = [day(name, today) for name in names]
+    assert shown == ["", "Yesterday", "Friday", "24 Dec 2025"]
+
+
+def test_full_pass_keeps_touched_notes_without_repeating_them() -> None:
+    """The user ticked a task during the call. The full pass finds it again in other words,
+    in a transcript with other times and small changes."""
+    mine = replace(SEND, is_mine=True)
+    lines = [Utterance(0.6, ME, "Yes, I will send the pricing texts by Tuesday then.")]
+    found = requote(QUOTE, lines)
+    assert found == Quote(0.6, ME, "send the pricing texts by Tuesday")
+    again = Note(
+        NoteId("i1"),
+        Task("Send the pricing", ME),
+        (Quote(0.6, ME, "I will send the pricing texts by Tuesday"),),
+    )
+    other = Note(NoteId("i2"), Point("New"))
+    merged = pipeline._merge((mine, Note(NoteId("i5"), Point("old"))), (again, other), lines)
+    assert [(n.id, n.content.text) for n in merged] == [("i1", "Send text"), ("i2", "New")]
+    assert merged[0].quotes == (found,)
+    assert requote(QUOTE, [Utterance(40, ME, LINES[0].text)]) is None
+    assert requote(QUOTE, [Utterance(1, THEM, LINES[0].text)]) is None
+    assert requote(QUOTE, [Utterance(1, ME, "Something else was said here.")]) is None
+
+
+def test_recording_events_are_short_sentences() -> None:
+    """They replace the caption, so they must say what to do or what happened."""
+    say: Callable[[audio.Event], str] = describe
+    assert say(audio.Switched(ME, "Laptop", True)) == "Unplugged. Now using Laptop."
+    assert say(audio.Switched(THEM, "Cliq", False)) == "Now recording Cliq."
+    assert say(audio.Silent(ME)).endswith("Is it muted?")
+    assert report.headings("Asha")[1] == "For Asha"

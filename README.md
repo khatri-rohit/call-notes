@@ -63,6 +63,33 @@ Say a few words yourself. Both meters should move: `me` for your microphone and 
 the video. Press **Enter**, and the notes open in your browser. If a meter stays flat, see
 [Problems](#problems).
 
+## The window
+
+```
+uv run callnotes-app
+```
+
+Choose the app and your microphone in the sentence, then press **Start**. While you talk, tasks,
+decisions and open questions appear, and **Conversation** shows every line with the important words
+marked. Click the app's name at the bottom to record something else, without stopping the call.
+
+After **End call**, the notes are made again from the full recording. Then you can:
+
+- point at a note and press **Why?** to see the words behind it,
+- tick a task, or click any text to correct it: a note, a date, the title or the other person's
+  name. The app never changes a note that you touched,
+- ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
+  a chart. Type it, or hold **Speak** or Ctrl + Space and say it,
+- click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
+- go back with **Undo** or Ctrl + Z.
+
+**New page** is the same without a call. Closing the window leaves an icon near the clock. From
+there, call-notes offers to take notes when a call app such as Cliq begins to use your microphone.
+Ctrl + Alt + N opens the window. To quit, click the icon with the right mouse button. A recording
+starts only when you say so.
+
+To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.exe` in this folder.
+
 ## Choose what gets recorded
 
 | In the notes | Comes from |
@@ -122,7 +149,10 @@ you hear the call through. Music and notifications on it are recorded too.
 5. Press **Enter** when the call ends, and leave the window open until the notes appear.
 6. Run `uv run callnotes stop` when you are finished, to free GPU and memory.
 
-Do not switch headphones during a call: the recording stays on the first device.
+Add `--live` to see lines and notes while you talk. The words then go to your summary model during
+the call.
+
+If your microphone is unplugged, recording goes on with the one that Windows uses then.
 
 Each call gets its own folder, named after its date and time, in `../call-notes-data/calls`:
 
@@ -160,7 +190,8 @@ your summary model again.
 - Everyone except you is called "Them". It cannot tell several people apart.
 - Speech recognition mishears words, and the summary can give a task to the wrong person.
   Check important dates and tasks against the transcript.
-- The transcript appears after the call, not during it.
+- Notes during a call can be wrong for a moment, such as a date that is still being discussed. They
+  are corrected as the call goes on, and made again at the end.
 
 ## Commands
 
@@ -168,6 +199,8 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 
 | Command                         | What it does                                                      |
 | ------------------------------- | ----------------------------------------------------------------- |
+| `uv run callnotes app`          | Open the window. `uv run callnotes-app` does it without a terminal |
+| `uv run callnotes record --live` | Show lines and notes during the call                             |
 | `uv run callnotes record`       | Record until you press Enter, then write the notes                |
 | `uv run callnotes process`      | Redo the notes of the latest call. Add a folder name for another  |
 | `uv run callnotes list`         | List your notes. Add words to search                              |
@@ -181,7 +214,7 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | `uv run callnotes start`        | Start the speech container early, which saves time after the call |
 | `uv run callnotes stop`         | Stop it, to free GPU and memory                                   |
 | `uv run callnotes clean calls`  | Permanently delete all recordings and notes, after asking         |
-| `uv run callnotes clean pages`  | Permanently delete pages without a call, after asking. None exist yet |
+| `uv run callnotes clean pages`  | Permanently delete pages without a call, after asking      |
 | `uv run callnotes clean models` | Delete the speech model, after asking. `all` deletes everything   |
 
 ## Settings
@@ -300,9 +333,17 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `report.py`        | A page to Markdown, and its opening sentence                       |
 | `page.py`          | A page to the web page, using `page.html`                          |
 | `clipboard.py`     | Copies text                                                        |
+| `edit.py`          | What you can change on a page yourself                             |
+| `ask.py`           | A request to a table, diagram, chart or text, including the prompts |
 | `services.py`      | Starts Whisper, checks the summary provider                        |
 | `checks.py`        | Tests a language model with a made-up call                         |
 | `pipeline.py`      | All steps after a recording, without printing                      |
+| `live.py`          | Follows a growing recording: lines and notes during the call       |
+| `choices.py`       | Which app and devices the window chooses, and why                  |
+| `session.py`       | Whether a call is running, and what is possible then               |
+| `view.py`          | Pages as plain data for the window                                 |
+| `window.py`, `ui/` | What the window can ask for, and the window's page                 |
+| `desktop.py`       | The window itself, its icon, the shortcut and the offer            |
 | `cli.py`           | The commands, and everything printed on screen                     |
 
 ### Check your changes

@@ -29,7 +29,7 @@ from callnotes.models import (
     Utterance,
 )
 from callnotes.storage import Call
-from callnotes.store import Kind, Store
+from callnotes.store import OLD_SUMMARY, Kind, Store
 
 NAME = PageId("2026-01-05_101500")
 QUOTE = Quote(1.25, Speaker.THEM, "the 27th")
@@ -125,7 +125,7 @@ def test_note_from_phase_1_opens_and_is_kept_when_changed(store: Store) -> None:
         Task("t", Speaker.ME, "Friday"), Decision("d"), Question("q"), Point("k"),
     ]  # fmt: skip
     assert not any(note.quotes for note in page.notes)
-    assert page.blocks[0].text == "We talked."
+    assert page.blocks == (TextBlock(OLD_SUMMARY, "We talked."),)
     assert page.call == CallInfo("", datetime(2026, 1, 5, 10, 15), 3.0)
 
     assert store.save(titled(page, "new")).revision == 4
