@@ -10,6 +10,7 @@ import pytest
 
 from callnotes import store as store_module
 from callnotes import wav
+from callnotes.codec import OLD_SUMMARY
 from callnotes.config import load_settings
 from callnotes.models import (
     BlockId,
@@ -29,7 +30,7 @@ from callnotes.models import (
     Utterance,
 )
 from callnotes.storage import Call
-from callnotes.store import OLD_SUMMARY, Kind, Store
+from callnotes.store import Kind, Store
 
 NAME = PageId("2026-01-05_101500")
 QUOTE = Quote(1.25, Speaker.THEM, "the 27th")

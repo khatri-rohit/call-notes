@@ -4,13 +4,15 @@ command line and a window can both use it."""
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import Enum, auto
+from typing import assert_never
 
 from callnotes import report, services, storage
+from callnotes.codec import OLD_SUMMARY
 from callnotes.config import Settings
+from callnotes.edit import next_note_id
 from callnotes.models import (
     Lines,
     Note,
-    NoteId,
     Notes,
     Page,
     PageId,
@@ -19,8 +21,8 @@ from callnotes.models import (
     requote,
 )
 from callnotes.page import build_page
-from callnotes.storage import Call
-from callnotes.store import OLD_SUMMARY, Store, call_info
+from callnotes.storage import Call, call_info
+from callnotes.store import Store
 from callnotes.transcription import transcribe_call
 from callnotes.update import update_all
 
@@ -61,6 +63,21 @@ def prepare_services(settings: Settings, on_event: OnEvent) -> None:
     prepare_speech(settings, on_event)
     services.check_summary_provider(settings)
     on_event(Stage.SERVICES_READY)
+
+
+def stage_text(event: Event) -> str:
+    """Say what the full pass is doing, in a few words for the window."""
+    match event:
+        case Stage.STARTING_SERVICES:
+            return "Starting speech to text"
+        case Stage.DOWNLOADING_SPEECH_MODEL:
+            return "Downloading the speech model, once, about 1.6 GB"
+        case Stage.SERVICES_READY | Stage.TRANSCRIBING | Transcribed():
+            return "Improving from the full recording"
+        case Stage.SUMMARIZING | SummarizingPart():
+            return "Writing the notes"
+        case _:
+            assert_never(event)
 
 
 def prepare_speech(settings: Settings, on_event: OnEvent) -> None:
@@ -141,7 +158,7 @@ def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
     said = {(note.content.kind, quote) for note in mine for quote in _new_quotes(note, lines)}
     texts = {note.content.text.casefold() for note in mine}
     merged = [replace(note, quotes=_new_quotes(note, lines)) for note in mine]
-    number = max((int(n.id[1:]) for n in mine if n.id[1:].isdecimal()), default=0)
+    used = [note.id for note in mine]
     for note in made:
         is_repeated = note.content.text.casefold() in texts or any(
             kind == note.content.kind and _overlap(quote, other)
@@ -150,8 +167,9 @@ def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
         )
         if note.is_mine or is_repeated:
             continue
-        number += 1
-        merged.append(replace(note, id=NoteId(f"i{number}")))
+        new_id = next_note_id(used)
+        used.append(new_id)
+        merged.append(replace(note, id=new_id))
     return tuple(merged)
 
 

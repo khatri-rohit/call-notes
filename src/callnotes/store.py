@@ -1,63 +1,38 @@
-"""The only code that reads or writes pages.
+"""Saves and loads pages. This is the only code that changes page.json.
 
-page.json is the page. The text files next to it are written from it and never read back,
-except for calls from before page.json, which have nothing else.
+The codec turns a page into JSON and back. The text files next to page.json are written
+from it and never read back, except for calls from before page.json.
 """
 
 import json
-import os
 import threading
-import wave
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
 from enum import Enum, auto
 from pathlib import Path
 from typing import Any, TypeVar
 
-from callnotes import wav
+from callnotes.codec import page_from_data, page_to_data
 from callnotes.config import Settings
 from callnotes.models import (
-    Block,
-    BlockId,
-    CallInfo,
     CallNotesError,
     Change,
-    ChartBlock,
-    ChartPoint,
-    Content,
-    Decision,
-    DiagramBlock,
-    Edge,
     Lines,
-    Node,
-    NodeKind,
-    Note,
-    NoteId,
     Page,
     PageId,
-    Point,
-    Question,
-    Quote,
     Speaker,
-    TableBlock,
-    Task,
-    TextBlock,
     Utterance,
-    make_task,
 )
 from callnotes.recycle import recycle
 from callnotes.report import block_text
-from callnotes.storage import CALLS, PAGES, Call
+from callnotes.storage import CALLS, PAGES, Call, write_atomic
 
 T = TypeVar("T")
 _PAGE_LOCK = threading.RLock()
 _TRANSCRIPT_LOCK = threading.Lock()  # lines and changes come from different threads
 
-FORMAT_VERSION = 2  # version 1 was note.json, before there were pages
 TRANSCRIPT_VERSION = 1
 TRANSCRIPT_HEADING = "\n## Transcript\n"
-OLD_SUMMARY = BlockId("summary")  # the summary of a note.json
 
 
 class Kind(Enum):
@@ -167,7 +142,9 @@ class Store:
         if current and keep_history:
             folder.history.mkdir(exist_ok=True)
             # Copied, not moved, so a crash here never leaves a call without its page.
-            _write(folder.history / f"{saved:04}.json", current.read_text(encoding="utf-8"))
+            write_atomic(
+                folder.history / f"{saved:04}.json", current.read_text(encoding="utf-8")
+            )
         page = replace(page, revision=saved + 1)
         _write_json(folder.page_data, page_to_data(page))
         folder.note.unlink(missing_ok=True)  # it is in history now
@@ -255,20 +232,6 @@ class Store:
         return Call((self._calls if page.call else self._pages) / page.id)
 
 
-def call_info(folder: Call, app: str = "") -> CallInfo:
-    """Describe a recording from its folder name and the length of its audio."""
-    return CallInfo(app, folder.started, max(_seconds(folder.audio(s)) for s in Speaker))
-
-
-def _seconds(path: Path) -> float:
-    """Return the length of a recording, or 0 if it is missing or was cut off."""
-    try:
-        with wave.open(str(path), "rb") as reader:
-            return reader.getnframes() / wav.SAMPLE_RATE
-    except (OSError, EOFError, wave.Error):
-        return 0.0
-
-
 def _describe(folder: Call) -> PageInfo | None:
     """Find out what a folder holds. None means that it is not a page at all."""
     name = PageId(folder.name)
@@ -323,116 +286,9 @@ def _read_page(folder: Call, path: Path) -> Page:
 
     def convert(data: Any) -> Page:
         """Choose the format by its version number."""
-        match data["version"]:
-            case 1:
-                return _page_from_note(folder, data)
-            case 2:
-                return _page_from_data(folder, data)
-            case newer:
-                raise ValueError(f"version {newer} is newer than this app")
+        return page_from_data(folder, data)
 
     return _read(path, convert)
-
-
-def page_to_data(page: Page) -> dict[str, Any]:
-    """Write a page as JSON data. _page_from_data reads it back."""
-    data = asdict(page)
-    if page.call and page.call.started:
-        data["call"]["started"] = page.call.started.isoformat()
-    for item, note in zip(data["notes"], page.notes, strict=True):
-        item["content"] = {"kind": note.content.kind} | item["content"]
-    data["blocks"] = [{"kind": b.kind} | asdict(b) for b in page.blocks]
-    return {"version": FORMAT_VERSION} | data
-
-
-def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
-    """Read what page_to_data wrote."""
-    call = data["call"]
-    started = call and call["started"]
-    return Page(
-        id=PageId(folder.name),
-        title=data["title"],
-        title_is_mine=data["title_is_mine"],
-        them=data["them"],
-        call=CallInfo(
-            call["app"], datetime.fromisoformat(started) if started else None, call["seconds"]
-        )
-        if call
-        else None,
-        notes=tuple(_note(item) for item in data["notes"]),
-        blocks=tuple(_block(item) for item in data["blocks"]),
-        revision=int(data["revision"]),
-    )
-
-
-def _note(item: dict[str, Any]) -> Note:
-    """Read one note."""
-    quotes = (Quote(q["at"], Speaker(q["speaker"]), q["text"]) for q in item["quotes"])
-    return Note(NoteId(item["id"]), _content(item["content"]), tuple(quotes), item["is_mine"])
-
-
-def _content(item: dict[str, Any]) -> Content:
-    """Read what a note says."""
-    match item["kind"]:
-        case Task.kind:
-            return Task(
-                item["text"],
-                Speaker(item["owner"]),
-                item["deadline"],
-                item["earlier_deadline"],
-                item["done"],
-            )
-        case Decision.kind:
-            return Decision(item["text"])
-        case Question.kind:
-            return Question(item["text"], item["is_answered"])
-        case Point.kind:
-            return Point(item["text"])
-        case unknown:
-            raise ValueError(f"unknown kind of note {unknown}")
-
-
-def _block(item: dict[str, Any]) -> Block:
-    """Read one block."""
-    name = BlockId(item["id"])
-    match item["kind"]:
-        case TextBlock.kind:
-            return TextBlock(
-                name, item["text"], item.get("title", ""), item.get("is_message", False)
-            )
-        case TableBlock.kind:
-            rows = tuple(tuple(row) for row in item["rows"])
-            return TableBlock(name, item["title"], tuple(item["columns"]), rows)
-        case DiagramBlock.kind:
-            nodes = (Node(**node | {"kind": NodeKind(node["kind"])}) for node in item["nodes"])
-            edges = (Edge(**edge) for edge in item["edges"])
-            return DiagramBlock(name, item["title"], tuple(nodes), tuple(edges))
-        case ChartBlock.kind:
-            points = tuple(ChartPoint(**point) for point in item["points"])
-            return ChartBlock(name, item["title"], item["is_line"], item["unit"], points)
-        case unknown:
-            raise ValueError(f"unknown kind of block {unknown}")
-
-
-def _page_from_note(folder: Call, data: dict[str, Any]) -> Page:
-    """Read note.json from before pages. Its summary becomes a block of text."""
-    contents: list[Content] = [
-        *(
-            make_task(item["owner"], item["task"], item["deadline"])
-            for item in data["action_items"]
-        ),
-        *map(Decision, data["decisions"]),
-        *map(Question, data["open_questions"]),
-        *map(Point, data["key_points"]),
-    ]
-    summary = data["summary"]
-    return Page(
-        id=PageId(folder.name),
-        call=call_info(folder),
-        notes=tuple(Note(NoteId(f"i{n}"), content) for n, content in enumerate(contents, 1)),
-        blocks=(TextBlock(OLD_SUMMARY, summary),) if summary else (),
-        revision=int(data["revision"]),
-    )
 
 
 def _line(item: dict[str, Any]) -> Utterance:
@@ -442,11 +298,4 @@ def _line(item: dict[str, Any]) -> Utterance:
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     """Write data as JSON."""
-    _write(path, json.dumps(data, ensure_ascii=False, indent=2))
-
-
-def _write(path: Path, text: str) -> None:
-    """Write a whole file or nothing, so a crash never leaves half a file."""
-    draft = path.with_suffix(".tmp")
-    draft.write_text(text, encoding="utf-8")
-    os.replace(draft, path)
+    write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))

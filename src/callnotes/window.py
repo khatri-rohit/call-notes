@@ -8,6 +8,7 @@ import queue
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -30,14 +31,16 @@ from callnotes import (
 )
 from callnotes.choices import Remembered
 from callnotes.config import Settings
-from callnotes.models import BlockId, CallNotesError, NoteId, Page, PageId, Speaker
+from callnotes.improver import Improver
+from callnotes.models import BlockId, CallNotesError, NoteId, Page, PageId
 from callnotes.pipeline import Stage, SummarizingPart, Transcribed
 from callnotes.session import Idle, InCall, Picked, Speech, describe
-from callnotes.storage import NAME_FORMAT
-from callnotes.store import Kind, PageInfo, Store, call_info
+from callnotes.storage import NAME_FORMAT, call_info
+from callnotes.store import Kind, PageInfo, Store
 from callnotes.view import Data, list_view, page_view, start_view
 
 UI = Path(__file__).with_name("ui")
+MAX_EVENTS = 200  # a window that stops reading loses old events, not memory
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -57,10 +60,41 @@ def _safe(
             return {"error": str(e)}
         except requests.RequestException:
             return {"error": "The model or the speech service is not answering. Is it running?"}
-        except (OSError, comtypes.COMError) as e:
-            return {"error": f"Windows reported a problem: {e}"}
+        except OSError:
+            return {"error": "Windows could not read or write a file. Try again."}
+        except comtypes.COMError:
+            return {"error": "Windows reported a problem with the sound device."}
 
     return call
+
+
+def _text(value: object) -> str:
+    """Take text from the window, or fail with a sentence the window can show."""
+    if not isinstance(value, str):
+        raise CallNotesError("The window asked for something in the wrong form.")
+    return value
+
+
+def _flag(value: object) -> bool:
+    """Take a yes or no from the window."""
+    if not isinstance(value, bool):
+        raise CallNotesError("The window asked for something in the wrong form.")
+    return value
+
+
+def _number(value: object) -> float:
+    """Take a position from the window."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise CallNotesError("The window asked for something in the wrong form.")
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        raise CallNotesError("The window asked for something in the wrong form.")
+    return number
+
+
+def _page_id(value: object) -> PageId:
+    """Take the name of a page from the window."""
+    return PageId(_text(value))
 
 
 class Api:
@@ -74,8 +108,7 @@ class Api:
         self._state: Idle | InCall = Idle(settings)
         self._speech: Speech | None = None
         self._audio = ThreadPoolExecutor(1, initializer=_join_windows_audio)
-        self._passes = ThreadPoolExecutor(1)  # one full pass at a time
-        self._improving: set[PageId] = set()
+        self._improver = Improver(settings, emit, self._try_describe)
 
     # --- the start page
 
@@ -85,16 +118,16 @@ class Api:
         return self._on_audio(self._describe_start)
 
     @_safe
-    def choose(self, part: str, name: str) -> Data:
+    def choose(self, part: object, name: object) -> Data:
         """Remember another app, speaker or microphone, and use it at once in a call. A blank
         device means the same as Windows, and a blank app means every sound."""
-        self._on_audio(lambda: self._choose(part, name))
+        self._on_audio(lambda: self._choose(_text(part), _text(name)))
         return self._on_audio(self._describe_start)
 
     @_safe
-    def pages(self, search: str = "") -> Data:
+    def pages(self, search: object = "") -> Data:
         """List earlier pages, newest first."""
-        found = self._store.list(search)
+        found = self._store.list(_text(search))
         return {"pages": list_view(found, datetime.now().date())}
 
     # --- a call
@@ -129,15 +162,16 @@ class Api:
         ended = self._on_audio(self._end_call)
         if ended is None:
             return {"error": "No call is running."}
-        self._improve(ended.page, ended.picked.app)
+        with suppress(CallNotesError):  # the recording is gone; the notes still open
+            self._improver.queue(ended.page, ended.picked.app)
         return self._describe(ended.page)
 
     # --- a page
 
     @_safe
-    def open(self, page: str) -> Data:
+    def open(self, page: object) -> Data:
         """Describe one page."""
-        return self._describe(PageId(page))
+        return self._describe(PageId(_text(page)))
 
     @_safe
     def new_page(self) -> Data:
@@ -147,109 +181,141 @@ class Api:
         return self._describe(name)
 
     @_safe
-    def rename(self, page: str, title: str) -> Data:
+    def rename(self, page: object, title: object) -> Data:
         """Change the title."""
-        return self._change(page, lambda p: edit.rename(p, title))
+        return self._change(_page_id(page), lambda p: edit.rename(p, _text(title)))
 
     @_safe
-    def rename_other(self, page: str, name: str) -> Data:
+    def rename_other(self, page: object, name: object) -> Data:
         """Change the name of the other person."""
-        return self._change(page, lambda p: edit.rename_other(p, name))
+        return self._change(_page_id(page), lambda p: edit.rename_other(p, _text(name)))
 
     @_safe
-    def tick(self, page: str, note: str, done: bool) -> Data:
+    def tick(self, page: object, note: object, done: object) -> Data:
         """Mark a task as done, or not."""
-        return self._change(page, lambda p: edit.tick(p, NoteId(note), done))
+        return self._change(
+            _page_id(page), lambda p: edit.tick(p, NoteId(_text(note)), _flag(done))
+        )
 
     @_safe
-    def rewrite(self, page: str, note: str, text: str) -> Data:
+    def rewrite(self, page: object, note: object, text: object) -> Data:
         """Correct a note. A blank text removes it."""
-        return self._change(page, lambda p: edit.rewrite(p, NoteId(note), text))
+        return self._change(
+            _page_id(page), lambda p: edit.rewrite(p, NoteId(_text(note)), _text(text))
+        )
 
     @_safe
-    def set_deadline(self, page: str, note: str, deadline: str) -> Data:
+    def set_deadline(self, page: object, note: object, deadline: object) -> Data:
         """Correct a deadline."""
-        return self._change(page, lambda p: edit.set_deadline(p, NoteId(note), deadline))
+        return self._change(
+            _page_id(page),
+            lambda p: edit.set_deadline(p, NoteId(_text(note)), _text(deadline)),
+        )
 
     @_safe
-    def add_note(self, page: str, text: str) -> Data:
+    def add_note(self, page: object, text: object) -> Data:
         """Add a note that the user typed."""
-        return self._change(page, lambda p: edit.add_note(p, text) if text.strip() else p)
+        words = _text(text)
+        return self._change(
+            _page_id(page), lambda p: edit.add_note(p, words) if words.strip() else p
+        )
 
     @_safe
-    def write_text(self, page: str, block: str, text: str) -> Data:
+    def write_text(self, page: object, block: object, text: object) -> Data:
         """Correct a block of text."""
-        return self._change(page, lambda p: edit.write_text(p, BlockId(block), text))
+        return self._change(
+            _page_id(page), lambda p: edit.write_text(p, BlockId(_text(block)), _text(text))
+        )
 
     @_safe
-    def remove_block(self, page: str, block: str) -> Data:
+    def remove_block(self, page: object, block: object) -> Data:
         """Remove a block."""
-        return self._change(page, lambda p: edit.remove_block(p, BlockId(block)))
+        return self._change(
+            _page_id(page), lambda p: edit.remove_block(p, BlockId(_text(block)))
+        )
 
     @_safe
-    def rename_node(self, page: str, block: str, node: str, label: str) -> Data:
+    def rename_node(self, page: object, block: object, node: object, label: object) -> Data:
         """Rename a box."""
-        return self._change(page, lambda p: edit.rename_node(p, BlockId(block), node, label))
+        return self._change(
+            _page_id(page),
+            lambda p: edit.rename_node(p, BlockId(_text(block)), _text(node), _text(label)),
+        )
 
     @_safe
-    def move_node(self, page: str, block: str, node: str, x: float, y: float) -> Data:
+    def move_node(
+        self, page: object, block: object, node: object, x: object, y: object
+    ) -> Data:
         """Move a box."""
-        return self._change(page, lambda p: edit.move_node(p, BlockId(block), node, x, y))
+        return self._change(
+            _page_id(page),
+            lambda p: edit.move_node(
+                p, BlockId(_text(block)), _text(node), _number(x), _number(y)
+            ),
+        )
 
     @_safe
-    def remove_node(self, page: str, block: str, node: str) -> Data:
+    def remove_node(self, page: object, block: object, node: object) -> Data:
         """Remove a box."""
-        return self._change(page, lambda p: edit.remove_node(p, BlockId(block), node))
+        return self._change(
+            _page_id(page),
+            lambda p: edit.remove_node(p, BlockId(_text(block)), _text(node)),
+        )
 
     @_safe
-    def undo(self, page: str) -> Data:
+    def undo(self, page: object) -> Data:
         """Go back one step."""
-        self._refuse_while_improving(PageId(page))
-        self._store.undo(PageId(page))
-        return self._written(PageId(page))
+        name = _page_id(page)
+        self._refuse_while_improving(name)
+        self._store.undo(name)
+        return self._written(name)
 
     @_safe
-    def delete(self, page: str) -> Data:
+    def delete(self, page: object) -> Data:
         """Move a page to the recycle bin."""
-        self._refuse_while_improving(PageId(page))
+        name = _page_id(page)
+        self._refuse_while_improving(name)
         state = self._state
-        if isinstance(state, InCall) and state.page == page:
+        if isinstance(state, InCall) and state.page == name:
             raise CallNotesError("End the call first.")
-        self._store.delete(PageId(page))
+        self._store.delete(name)
         return {}
 
     @_safe
-    def improve(self, page: str) -> Data:
+    def improve(self, page: object) -> Data:
         """Make the notes again from the full recording."""
-        self._improve(PageId(page))
-        return self._describe(PageId(page))
+        name = _page_id(page)
+        self._improver.queue(name)
+        return self._describe(name)
 
     @_safe
-    def copy(self, page: str) -> Data:
+    def copy(self, page: object) -> Data:
         """Copy the notes and blocks, without the conversation."""
-        info = self._store.info(PageId(page))
+        info = self._store.info(_page_id(page))
         is_text = info.kind is Kind.TEXT
         text = self._store.load_text(info.id) if is_text else None
         clipboard.copy(text or report.format_notes(self._store.load(info.id)))
         return {}
 
     @_safe
-    def copy_text(self, text: str) -> Data:
+    def copy_text(self, text: object) -> Data:
         """Copy one text, such as a message."""
-        clipboard.copy(text)
+        clipboard.copy(_text(text))
         return {}
 
     # --- the line
 
     @_safe
-    def ask(self, page: str, request: str, target: str | None = None) -> Data:
+    def ask(self, page: object, request: object, target: object = None) -> Data:
         """Carry out a request. This is impossible during a call: InCall cannot ask."""
+        name = _page_id(page)
+        words = _text(request)
+        block = BlockId(_text(target)) if target is not None else None
         state = self._idle()
-        before = {block.id for block in self._store.load(PageId(page)).blocks}
-        block = BlockId(target) if target else None
-        changed = state.ask(PageId(page), request, block)
+        before = {b.id for b in self._store.load(name).blocks}
+        changed = state.ask(name, words, block)
         new = [b.id for b in changed.blocks if b.id not in before]
-        return self._written(PageId(page)) | {"changed": target or (new[0] if new else None)}
+        return self._written(name) | {"changed": target or (new[0] if new else None)}
 
     @_safe
     def listen(self) -> Data:
@@ -285,7 +351,8 @@ class Api:
     def close(self) -> None:
         """End a running call, whose recording is saved, and wait for a full pass."""
         self._on_audio(self._end_call)
-        self._passes.shutdown(wait=True)
+        self._improver.close()
+        self._audio.shutdown(wait=True)
 
     def _idle(self) -> Idle:
         """Return the idle state, or fail during a call."""
@@ -382,44 +449,13 @@ class Api:
             case audio.Switched():
                 self._emit({"type": "switched", "text": describe(event)})
             case Stage() | Transcribed() | SummarizingPart():
-                self._emit({"type": "stage", "text": _stage_text(event)})
+                self._emit({"type": "stage", "text": pipeline.stage_text(event)})
 
     def _live_page(self, page: Page) -> Data:
         """Describe the page of the running call."""
         return {
             "page": page_view(self._store, PageInfo(page.id, Kind.PAGE, page), is_live=True)
         }
-
-    def _improve(self, page: PageId, app: str = "") -> None:
-        """Queue the full pass of a call. A call without live notes has no page yet that
-        knows its app."""
-        folder = self._store.folder(page)
-        if page in self._improving:
-            return
-        if not all(folder.audio(speaker).exists() for speaker in Speaker):
-            raise CallNotesError("The recording of this call is gone.")
-        self._improving.add(page)
-        self._passes.submit(self._run_full_pass, page, app)
-
-    def _run_full_pass(self, page: PageId, app: str) -> None:
-        """Make transcript and notes from the full recording, and tell the window."""
-
-        def show(event: pipeline.Event) -> None:
-            """Say how far it is."""
-            self._emit({"type": "progress", "id": page, "text": _stage_text(event)})
-
-        problem = ""
-        try:
-            folder = self._store.folder(page)
-            if pipeline.write_notes(self._settings, folder, show, app) is None:
-                problem = "Nobody spoke in this recording."
-        except Exception as e:
-            problem = f"The notes could not be improved. Your recording is safe. {e}"
-        finally:
-            self._improving.discard(page)
-        self._emit(
-            {"type": "improved", "id": page, "problem": problem} | self._try_describe(page)
-        )
 
     def _try_describe(self, page: PageId) -> Data:
         """Describe a page that may have been deleted meanwhile."""
@@ -430,26 +466,26 @@ class Api:
 
     def _refuse_while_improving(self, page: PageId) -> None:
         """Protect a page whose notes are being made."""
-        if page in self._improving:
+        if self._improver.is_running(page):
             raise CallNotesError("Wait until the notes are ready.")
 
     def _describe(self, page: PageId) -> Data:
         """Describe a page and whether its notes are being improved."""
-        view = page_view(self._store, self._store.info(PageId(page)))
-        return {"page": view | {"is_improving": page in self._improving}}
+        view = page_view(self._store, self._store.info(page))
+        return {"page": view | {"is_improving": self._improver.is_running(page)}}
 
-    def _change(self, page: str, change: Callable[[Page], Page]) -> Data:
+    def _change(self, page: PageId, change: Callable[[Page], Page]) -> Data:
         """Change a page, also during its call, and describe it."""
         state = self._state
         if isinstance(state, InCall) and state.page == page:
             return self._live_page(state.change(change))
-        self._store.change(PageId(page), change)
-        return self._written(PageId(page))
+        self._store.change(page, change)
+        return self._written(page)
 
     def _written(self, page: PageId) -> Data:
         """Write the text files of a changed call, and describe the page."""
         saved = self._store.load(page)
-        if saved.call and page not in self._improving:
+        if saved.call and not self._improver.is_running(page):
             lines = self._store.load_lines(page)
             pipeline.write_files(self._store.folder(page), saved, lines)
         return self._describe(page)
@@ -460,36 +496,43 @@ def _join_windows_audio() -> None:
     comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
 
 
-def _stage_text(event: pipeline.Event) -> str:
-    """Say what the full pass is doing."""
-    match event:
-        case Stage.STARTING_SERVICES:
-            return "Starting speech to text"
-        case Stage.DOWNLOADING_SPEECH_MODEL:
-            return "Downloading the speech model, once, about 1.6 GB"
-        case Stage.SERVICES_READY | Stage.TRANSCRIBING | Transcribed():
-            return "Improving from the full recording"
-        case Stage.SUMMARIZING | SummarizingPart():
-            return "Writing the notes"
-
-
 class Events:
     """Sends events to the web page one after another, without holding up who sends them."""
 
     def __init__(self) -> None:
         """Collect events until there is a window."""
-        self._queue: queue.Queue[Data | None] = queue.Queue()
+        self._queue: queue.Queue[Data] = queue.Queue(maxsize=MAX_EVENTS)
+        self._stop = threading.Event()
 
     def send(self, data: Data) -> None:
-        """Queue one event."""
-        self._queue.put(data)
+        """Queue one event. If the window stopped reading, the oldest goes."""
+        if self._stop.is_set():
+            return
+        while True:
+            try:
+                self._queue.put_nowait(data)
+                return
+            except queue.Full:
+                with suppress(queue.Empty):
+                    self._queue.get_nowait()
 
     def deliver(self, run_script: Callable[[str], Any]) -> None:
         """Hand all events to the page from now on, on another thread."""
 
         def work() -> None:
-            """Send until the program ends."""
-            while (data := self._queue.get()) is not None:
-                run_script(f"receive({json.dumps(data)})")
+            """Send until the program ends, and stop when the window is gone."""
+            while not self._stop.is_set():
+                try:
+                    data = self._queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                try:
+                    run_script(f"receive({json.dumps(data)})")
+                except Exception:
+                    pass  # the window is closing or gone; the next event is tried anyway
 
         threading.Thread(target=work, daemon=True).start()
+
+    def stop(self) -> None:
+        """Stop sending. A window that was just destroyed gets nothing more."""
+        self._stop.set()

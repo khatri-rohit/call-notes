@@ -3,7 +3,7 @@
 A note that the user touched is theirs, so the model may not change it any more.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 
 from callnotes.models import (
@@ -67,9 +67,13 @@ def set_deadline(page: Page, note: NoteId, deadline: str) -> Page:
 
 def add_note(page: Page, text: str) -> Page:
     """Add a note that the user typed during a call."""
-    numbers = (int(n.id[1:]) for n in page.notes if n.id[1:].isdecimal())
-    new = Note(NoteId(f"i{max(numbers, default=0) + 1}"), Point(text.strip()), is_mine=True)
+    new = Note(next_note_id(n.id for n in page.notes), Point(text.strip()), is_mine=True)
     return replace(page, notes=(*page.notes, new))
+
+
+def next_note_id(used: Iterable[NoteId]) -> NoteId:
+    """Return a note id that none of these notes has."""
+    return NoteId(f"i{_next_number(used, 'i')}")
 
 
 def remove_note(page: Page, note: NoteId) -> Page:
@@ -79,8 +83,7 @@ def remove_note(page: Page, note: NoteId) -> Page:
 
 def new_block_id(page: Page) -> BlockId:
     """Return an id that no block of this page has."""
-    numbers = (int(b.id[1:]) for b in page.blocks if b.id[1:].isdecimal())
-    return BlockId(f"b{max(numbers, default=0) + 1}")
+    return BlockId(f"b{_next_number((b.id for b in page.blocks), 'b')}")
 
 
 def add_block(page: Page, block: Block) -> Page:
@@ -148,6 +151,16 @@ def remove_node(page: Page, block: BlockId, node: str) -> Page:
     if not nodes:
         return remove_block(page, block)
     return replace_block(page, replace(old, nodes=nodes, edges=tuple(edges)))
+
+
+def _next_number(used: Iterable[str], prefix: str) -> int:
+    """Return the number after the highest one used with this prefix."""
+    numbers = (
+        int(name[len(prefix) :])
+        for name in used
+        if name.startswith(prefix) and name[len(prefix) :].isdecimal()
+    )
+    return max(numbers, default=0) + 1
 
 
 def _change_note(page: Page, note: NoteId, change: Callable[[Content], Content]) -> Page:

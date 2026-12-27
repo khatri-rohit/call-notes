@@ -2,6 +2,8 @@
 
 import json
 import re
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
@@ -10,9 +12,10 @@ from typing import Any
 
 import pytest
 
-from callnotes import audio, live, pipeline, report, window
+from callnotes import audio, live, pipeline, report, wav, window
 from callnotes.config import Settings, load_settings
 from callnotes.desktop import CallWatcher
+from callnotes.improver import Improver
 from callnotes.models import (
     BlockId,
     CallInfo,
@@ -33,7 +36,7 @@ from callnotes.models import (
 from callnotes.session import Idle, InCall, describe
 from callnotes.store import Store
 from callnotes.view import Data, day, unheard
-from callnotes.window import UI, Api
+from callnotes.window import MAX_EVENTS, UI, Api, Events
 
 ME, THEM = Speaker.ME, Speaker.THEM
 NAME = PageId("2026-01-05_101500")
@@ -235,7 +238,7 @@ def test_app_is_remembered_without_live_notes(
         given.append(app)
 
     monkeypatch.setattr(pipeline, "write_notes", write)
-    api._run_full_pass(NAME, "Cursor")
+    api._improver.run(NAME, "Cursor")
     assert given == ["Cursor"]
 
 
@@ -246,3 +249,77 @@ def test_recording_events_are_short_sentences() -> None:
     assert say(audio.Switched(THEM, "Cliq", False)) == "Now recording Cliq."
     assert say(audio.Silent(ME)).endswith("Is it muted?")
     assert report.headings("Asha")[1] == "For Asha"
+
+
+def test_bad_argument_from_the_window_is_an_answer(api: Api) -> None:
+    """The window gets a sentence, not a crash, when it sends something else."""
+    assert "error" in api.open(123)
+    assert "error" in api.tick(NAME, "i1", "yes")
+    assert "error" in api.move_node(NAME, "b1", "n1", float("nan"), 0.0)
+    assert "error" in api.choose(3, "Cliq")
+
+
+def test_events_do_not_pile_up_or_stop_after_a_failure() -> None:
+    """A window that is closing must not stop the next events; a stalled one keeps no more."""
+    events = Events()
+    for number in range(MAX_EVENTS + 5):
+        events.send({"type": "line", "number": number})
+    seen: list[int] = []
+    attempts = 0
+
+    def run_script(script: str) -> None:
+        """Fail once, as a closing window does, and then record what arrives."""
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("window is closing")
+        seen.append(json.loads(script[len("receive(") : -1])["number"])
+
+    events.deliver(run_script)
+    deadline = time.monotonic() + 2
+    while len(seen) < MAX_EVENTS - 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    # The oldest five went when the window stopped reading, and the one that failed is lost.
+    assert seen == list(range(6, MAX_EVENTS + 5))
+
+
+def test_full_pass_runs_once_at_a_time(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two clicks on Improve must not run two passes on the same page."""
+    folder = Store(settings).folder(NAME)
+    for speaker in Speaker:
+        with wav.open_writer(folder.audio(speaker)) as writer:
+            writer.writeframes(b"\0" * 320)
+    started, release = threading.Event(), threading.Event()
+    calls: list[str] = []
+
+    def write(_settings: Settings, _call: Any, _on_event: Any, app: str) -> None:
+        """Wait until the test lets the pass finish."""
+        calls.append(app)
+        started.set()
+        release.wait(2)
+
+    monkeypatch.setattr(pipeline, "write_notes", write)
+    emitted: list[Data] = []
+    improver = Improver(settings, emitted.append, lambda _page: {"page": None})
+    improver.queue(NAME)
+    assert started.wait(2) and improver.is_running(NAME)
+    improver.queue(NAME)
+    release.set()
+    improver.close()
+    assert calls == [""]
+    assert emitted[0]["id"] == NAME and not improver.is_running(NAME)
+
+
+def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path or address in the exception must not reach the window."""
+
+    def fail(*_args: Any) -> None:
+        """Fail with an internal detail."""
+        raise RuntimeError("C:/secret/path")
+
+    monkeypatch.setattr(pipeline, "write_notes", fail)
+    sent: list[Data] = []
+    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
+    assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."

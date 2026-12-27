@@ -1,15 +1,18 @@
 """Where files live on disk: one folder per call, plus the speech model."""
 
 import msvcrt
+import os
 import shutil
+import wave
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from callnotes import wav
 from callnotes.config import Settings
-from callnotes.models import CallNotesError, Speaker
+from callnotes.models import CallInfo, CallNotesError, Speaker
 
 CALLS = "calls"
 PAGES = "pages"  # pages without a call
@@ -110,6 +113,27 @@ def delete_audio(call: Call) -> None:
     """Permanently delete a call's recordings. Its transcript and notes stay."""
     for speaker in Speaker:
         call.audio(speaker).unlink(missing_ok=True)
+
+
+def call_info(folder: Call, app: str = "") -> CallInfo:
+    """Describe a recording from its folder name and the length of its audio."""
+    return CallInfo(app, folder.started, max(_seconds(folder.audio(s)) for s in Speaker))
+
+
+def _seconds(path: Path) -> float:
+    """Return the length of a recording, or 0 if it is missing or was cut off."""
+    try:
+        with wave.open(str(path), "rb") as reader:
+            return reader.getnframes() / wav.SAMPLE_RATE
+    except (OSError, EOFError, wave.Error):
+        return 0.0
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write a whole file or nothing, so a crash never leaves half a file."""
+    draft = path.with_suffix(".tmp")
+    draft.write_text(text, encoding="utf-8")
+    os.replace(draft, path)
 
 
 def create_data_folders(settings: Settings) -> None:

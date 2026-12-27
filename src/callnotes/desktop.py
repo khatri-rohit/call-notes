@@ -109,6 +109,7 @@ class Desktop:
         if self._shortcut_thread:
             ctypes.windll.user32.PostThreadMessageW(self._shortcut_thread, _QUIT_MESSAGE, 0, 0)
         self._api.close()
+        self._events.stop()
 
     def _on_started(self) -> None:
         """Start everything else once there is a window."""

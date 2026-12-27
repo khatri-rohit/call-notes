@@ -30,6 +30,7 @@ from callnotes import (
     session,
     sources,
     storage,
+    view,
 )
 from callnotes.config import Settings, load_settings
 from callnotes.models import CallNotesError, Speaker
@@ -243,17 +244,9 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
 
 def _describe(info: PageInfo) -> str:
     """Say what a page is about, or why it has no title."""
-    match info.kind:
-        case Kind.PAGE:
-            return report.heading(info.page) if info.page else ""
-        case Kind.TEXT:
-            return "(older notes, text only)"
-        case Kind.UNFINISHED:
-            return "(not finished: a recording without notes)"
-        case Kind.DAMAGED:
-            return "(cannot be read)"
-        case _:
-            assert_never(info.kind)
+    if info.kind is Kind.PAGE:
+        return report.heading(info.page) if info.page else ""
+    return f"({view.about(info)})"
 
 
 def _write_notes(settings: Settings, call: Call, app: str = "") -> None:

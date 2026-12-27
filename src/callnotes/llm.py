@@ -1,5 +1,6 @@
 """Send one request to the language model, at any provider, and return its reply."""
 
+import json
 from typing import Any
 
 import requests
@@ -26,6 +27,17 @@ def ask(settings: Settings, instructions: str, text: str, schema: dict[str, Any]
     if settings.summary_provider == "openai":
         return _ask_openai(settings, messages)
     return _ask_ollama(settings, messages, schema)
+
+
+def extract_json(reply: str) -> Any:
+    """Read the JSON object in a reply, ignoring any remark or code fence around it.
+
+    Raises ValueError when there is no object, or it is not valid JSON.
+    """
+    start, end = reply.find("{"), reply.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("no JSON object in the reply")
+    return json.loads(reply[start : end + 1])
 
 
 def _ask_ollama(

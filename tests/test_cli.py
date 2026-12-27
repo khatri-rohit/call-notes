@@ -38,9 +38,9 @@ def test_list_shows_every_kind(
     """The newest comes first, and words narrow it down."""
     run(monkeypatch, "list")
     assert capsys.readouterr().out.splitlines() == [
-        "2026-01-06_101500   (not finished: a recording without notes)",
+        "2026-01-06_101500   (Not finished: a recording without notes)",
         "2026-01-05_101500   Website launch",
-        "2026-01-04_101500   (older notes, text only)",
+        "2026-01-04_101500   (Older notes, text only)",
     ]
     run(monkeypatch, "list", "27", "january")
     assert capsys.readouterr().out == "2026-01-05_101500   Website launch\n"

@@ -4,7 +4,6 @@ Only the window remembers choices. The command line uses its options, .env and W
 """
 
 import json
-import os
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from enum import StrEnum
@@ -13,6 +12,7 @@ from callnotes.apps import CALL_APPS, App
 from callnotes.config import Settings
 from callnotes.models import CallNotesError
 from callnotes.sources import DeviceNames
+from callnotes.storage import write_atomic
 
 FILE = "choices.json"
 
@@ -57,11 +57,9 @@ def load(settings: Settings) -> Remembered:
 def save(settings: Settings, choices: Remembered) -> None:
     """Remember the choices for the next call."""
     path = settings.data_dir / FILE
-    draft = path.with_suffix(".tmp")
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
-        draft.write_text(json.dumps(asdict(choices), ensure_ascii=False), encoding="utf-8")
-        os.replace(draft, path)
+        write_atomic(path, json.dumps(asdict(choices), ensure_ascii=False))
     except OSError as e:
         raise CallNotesError(f"Cannot write {path}: {e.strerror}.") from e
 

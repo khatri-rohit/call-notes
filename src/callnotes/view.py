@@ -11,10 +11,11 @@ from typing import Any
 from callnotes import report
 from callnotes.apps import App
 from callnotes.choices import Choice
+from callnotes.codec import page_to_data
 from callnotes.models import Lines, Page, Speaker, Task
 from callnotes.sources import DeviceNames
 from callnotes.storage import NAME_FORMAT, STAMP_LENGTH
-from callnotes.store import Kind, PageInfo, Store, page_to_data
+from callnotes.store import Kind, PageInfo, Store
 
 Data = dict[str, Any]
 FEW_WORDS = 5  # fewer in a whole call mean that this side was not really recorded
@@ -94,7 +95,7 @@ def list_view(pages: Sequence[PageInfo], today: date) -> list[Data]:
             "state": info.kind.name.lower(),
             "day": day(info.id, today),
             "heading": _short_heading(info),
-            "about": _about(info),
+            "about": about(info),
         }
         for info in pages
     ]
@@ -178,7 +179,7 @@ def _made(name: str) -> datetime | None:
         return None
 
 
-def _about(info: PageInfo) -> str:
+def about(info: PageInfo) -> str:
     """Say in one line what a page holds."""
     match info.kind:
         case Kind.PAGE:

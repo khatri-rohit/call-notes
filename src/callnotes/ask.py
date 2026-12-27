@@ -214,7 +214,7 @@ def _cell(value: Any) -> str:
 def _read(name: BlockId, reply: str) -> Block | None:
     """Read the block in a reply, or return None. Some models wrap it in another object."""
     try:
-        data = json.loads(reply[reply.find("{") : reply.rfind("}") + 1])
+        data = llm.extract_json(reply)
         if "type" not in data and isinstance(data.get("block"), dict):
             data = data["block"]
         return read_block(name, data)

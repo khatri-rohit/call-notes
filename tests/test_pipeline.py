@@ -26,8 +26,8 @@ from callnotes.models import (
 )
 from callnotes.page import build_page
 from callnotes.report import format_notes, opening
-from callnotes.storage import Call, find_call
-from callnotes.store import Store, call_info
+from callnotes.storage import Call, call_info, find_call
+from callnotes.store import Store
 from callnotes.update import Update
 
 ME, THEM = Speaker.ME, Speaker.THEM

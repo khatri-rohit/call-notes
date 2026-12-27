@@ -320,22 +320,23 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | ------------------ | ------------------------------------------------------------------ |
 | `models.py`        | The data: `Utterance` (a spoken line), `Note`, `Quote`, `Page`     |
 | `config.py`        | Reads and checks the settings                                      |
-| `storage.py`       | Where files live: `Call` is one call's folder                      |
 | `wav.py`           | The one audio format used everywhere                               |
+| `storage.py`       | Where files live: `Call` is one call's folder, and safe writes     |
 | `apps.py`          | Finds running apps, and which of their processes makes sound       |
 | `loopback.py`      | Records one app, through Windows                                   |
 | `sources.py`       | What can be recorded: a microphone, a speaker or one app           |
 | `audio.py`         | Records: `Track` is one side, `Recorder` is both                   |
 | `transcription.py` | Recordings to timed lines of text                                  |
-| `llm.py`           | Sends a request to the language model                              |
+| `llm.py`           | Sends a request to the language model, and reads its JSON          |
+| `edit.py`          | What you can change on a page yourself                             |
 | `update.py`        | Notes so far and new lines to better notes, including the prompt   |
 | `recycle.py`       | Moves a folder to the Windows recycle bin                          |
+| `codec.py`         | Turns a page into JSON and back                                    |
+| `report.py`        | A page to Markdown, and its opening sentence                       |
 | `store.py`         | Saves, finds and undoes pages. Reads calls from older versions     |
 | `samples.py`       | Made-up calls that `check-model` uses                              |
-| `report.py`        | A page to Markdown, and its opening sentence                       |
 | `page.py`          | A page to the web page, using `page.html`                          |
 | `clipboard.py`     | Copies text                                                        |
-| `edit.py`          | What you can change on a page yourself                             |
 | `ask.py`           | A request to a table, diagram, chart or text, including the prompts |
 | `services.py`      | Starts Whisper, checks the summary provider                        |
 | `checks.py`        | Tests a language model with a made-up call                         |
@@ -344,6 +345,7 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `choices.py`       | Which app and devices the window chooses, and why                  |
 | `session.py`       | Whether a call is running, and what is possible then               |
 | `view.py`          | Pages as plain data for the window                                 |
+| `improver.py`      | Runs the full pass of a finished call, one at a time               |
 | `window.py`, `ui/` | What the window can ask for, and the window's page                 |
 | `desktop.py`       | The window itself, its icon, the shortcut and the offer            |
 | `cli.py`           | The commands, and everything printed on screen                     |

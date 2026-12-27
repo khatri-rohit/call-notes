@@ -20,8 +20,8 @@ import requests
 from callnotes import pipeline, wav
 from callnotes.config import Settings
 from callnotes.models import CallNotesError, Notes, Page, PageId, Speaker, Utterance
-from callnotes.storage import Call
-from callnotes.store import Store, call_info
+from callnotes.storage import Call, call_info
+from callnotes.store import Store
 from callnotes.transcription import SUBTITLE_PHRASES, transcribe_piece
 from callnotes.update import EARLIER_LINES, PART_LINES, update
 

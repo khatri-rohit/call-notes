@@ -10,6 +10,7 @@ from typing import Any
 
 from callnotes import llm
 from callnotes.config import Settings
+from callnotes.edit import next_note_id
 from callnotes.models import (
     CallNotesError,
     Content,
@@ -209,15 +210,15 @@ def apply_reply(notes: Notes, lines: Lines, reply: str) -> Update:
                 changed = replace(note, content=content)
                 current[note.id] = _with_quote(changed, _quote(item, lines))
     known = {_same(note.content) for note in current.values()}
-    number = max((int(i[1:]) for i in current if i[1:].isdecimal()), default=0)
+    used = list(current)
     for item in _items(data, "new"):
         text = _text(item, "text")
         content = _content(item, text)
         if not text or _same(content) in known:
             continue
         known.add(_same(content))
-        number += 1
-        new_id = NoteId(f"i{number}")
+        new_id = next_note_id(used)
+        used.append(new_id)
         current[new_id] = _with_quote(Note(new_id, content), _quote(item, lines))
     return Update(_text(data, "title")[:80], tuple(current.values()))
 
@@ -225,8 +226,8 @@ def apply_reply(notes: Notes, lines: Lines, reply: str) -> Update:
 def _parse(reply: str) -> dict[str, Any]:
     """Read the JSON object in a reply, ignoring any remark or code fence around it."""
     try:
-        data = json.loads(reply[reply.find("{") : reply.rfind("}") + 1])
-    except json.JSONDecodeError as e:
+        data = llm.extract_json(reply)
+    except ValueError as e:
         raise CallNotesError("The summary model did not reply with valid JSON.") from e
     lists = [data[name] for name in ("new", "changed", "answered") if name in data]
     if not lists or not all(isinstance(value, list) for value in lists):
