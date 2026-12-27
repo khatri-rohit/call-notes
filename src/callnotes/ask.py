@@ -47,8 +47,9 @@ block, in one of these forms:
 {_FORMS}
 - flow is for steps in an order, system for the parts of a system. Their labels are short. Use \
 only steps and parts that were given.
-- chart: only with numbers that were given. Without any, reply with a text block that says \
-which numbers are missing.
+- chart: only when every value is a number that was given, or a count of things on the page. \
+A formula, a ranking or "more important" is no number, and 1 for everything is invented. Then \
+reply with a text block that says it in words, or which numbers are missing.
 - message: a message, email or reply to somebody. It is ready to send and written to the other \
 person.
 - text: everything else. Plain dictation becomes cleaned text, without "um" and repetitions.

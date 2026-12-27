@@ -21,31 +21,11 @@ from callnotes.models import (
     TableBlock,
     Task,
     TextBlock,
-    Utterance,
 )
+from callnotes.samples import DETAILS, FINISHED, LAUNCH
 from callnotes.update import EARLIER_LINES, update
 
-_ME, _THEM = Speaker.ME, Speaker.THEM
-# A date is rejected, a deadline is corrected, and one question stays open.
-SAMPLE_CALL = [
-    (_ME, "Hi, thanks for joining. Let us settle the website launch and who does what."),
-    (_THEM, "Sure. The homepage is almost finished. We only need the pricing text from you."),
-    (_ME, "Okay, I will send the pricing text by Tuesday."),
-    (_THEM, "Great. Then we finish the homepage by Friday."),
-    (_ME, "What about the launch? I was thinking the 20th of January."),
-    (_THEM, "The 20th is tight for us, because testing takes one full week."),
-    (_ME, "Right. So should we say the 27th?"),
-    (_THEM, "Yes, the 27th of January works for us."),
-    (_THEM, "One more thing. Who is writing the help pages?"),
-    (_ME, "I am not sure yet. Let me think about that one."),
-    (_THEM, "Okay. I will prepare a list of search keywords by Monday."),
-    (_ME, "Actually, Tuesday is too early for me. I will send the pricing text on Wednesday."),
-    (_THEM, "Wednesday is fine. The homepage date does not change."),
-    (_ME, "Great, that is everything. Thanks a lot."),
-]
-
-
-LINES = [Utterance(i * 6, who, text) for i, (who, text) in enumerate(SAMPLE_CALL)]
+LINES = LAUNCH
 
 # How many lines the model gets at a time.
 # What is asked on an empty page, and what must come back.
@@ -67,7 +47,47 @@ def check_model(settings: Settings) -> dict[str, dict[str, bool]]:
     for English words."""
     settings = replace(settings, summary_language="English")
     results = {name: judge(_take_notes(settings, step)) for name, step in STEPS.items()}
-    return results | {"Requests": check_requests(settings)}
+    details = update(settings, (), [], DETAILS).notes
+    finished = update(settings, (), [], FINISHED).notes
+    return results | {
+        "A call with many details": judge_details(details),
+        "A call in which work is finished": judge_finished(finished),
+        "Requests": check_requests(settings),
+    }
+
+
+def judge_details(notes: Notes) -> dict[str, bool]:
+    """Check that nothing important was left out."""
+    return {
+        "The exception for deliveries is there": _mentions(notes, "shipping", "deliver"),
+        "The order of priority is there": _mentions(notes, "chart", "page"),
+        "The limit of the export is there": _mentions(notes, "export"),
+        "The difference to the old tool is there": _mentions(notes, "differ"),
+        "Checking the date functions is a task": _mentions(notes, "date", kind=Task),
+    }
+
+
+def judge_finished(notes: Notes) -> dict[str, bool]:
+    """Check that finished work is not open, and that the problem was noted."""
+    tasks = [note.content for note in notes if isinstance(note.content, Task)]
+    return {
+        "Finished tasks are ticked": all(
+            t.done
+            for t in tasks
+            if any(w in t.text.lower() for w in ("search", "help", "link"))
+        ),
+        "My open task is not": any(t.owner is Speaker.ME and not t.done for t in tasks),
+        "The problem with the account is there": _mentions(notes, "personal"),
+        "What is still to be tested is there": _mentions(notes, "payment"),
+    }
+
+
+def _mentions(notes: Notes, *words: str, kind: type[object] = object) -> bool:
+    """Whether one note of this kind contains all these words."""
+    return any(
+        isinstance(note.content, kind) and all(w in note.content.text.lower() for w in words)
+        for note in notes
+    )
 
 
 def check_requests(settings: Settings) -> dict[str, bool]:

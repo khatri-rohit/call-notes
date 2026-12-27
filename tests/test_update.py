@@ -49,7 +49,15 @@ NOTES: Notes = (PRICING, HELP)
 
 def item(**fields: Any) -> dict[str, Any]:
     """Build an item of a reply, as the prompt asks for it."""
-    blank = {"kind": "point", "text": "", "owner": "", "deadline": "", "line": 1, "quote": ""}
+    blank = {
+        "kind": "point",
+        "text": "",
+        "owner": "",
+        "deadline": "",
+        "done": False,
+        "line": 1,
+        "quote": "",
+    }
     return blank | fields
 
 
@@ -98,6 +106,18 @@ def test_changed_deadline_keeps_the_earlier_one_and_both_quotes() -> None:
     task, _ = apply_reply(NOTES, LINES, reply(changed=[change])).notes
     assert task.content == Task("Send the pricing text", ME, "Wednesday", "Tuesday")
     assert [quote.at for quote in task.quotes] == [0.0, 12.0]
+
+
+def test_finished_task_is_ticked_and_stays_so() -> None:
+    """It can be finished in the same lines or in later ones. A correction does not undo it."""
+    new = item(kind="task", text="Ask Ravi", owner="Me", done=True)
+    finished = {"id": "i1", "done": True, "line": 3, "quote": "Wednesday is better"}
+    first, _, third = apply_reply(NOTES, LINES, reply(new=[new], changed=[finished])).notes
+    assert first.content == Task("Send the pricing text", ME, "Tuesday", done=True)
+    assert len(first.quotes) == 2 and third.content == Task("Ask Ravi", ME, done=True)
+    correction = {"id": "i1", "deadline": "Friday", "done": False}
+    again = apply_reply((first,), LINES, reply(changed=[correction])).notes[0]
+    assert again.content == Task("Send the pricing text", ME, "Friday", "Tuesday", done=True)
 
 
 def test_change_that_changes_nothing_adds_no_quote() -> None:
@@ -168,6 +188,7 @@ def test_request_numbers_every_line_and_marks_locked_notes() -> None:
                 "text": "Send the pricing text",
                 "owner": "Me",
                 "deadline": "Tuesday",
+                "done": False,
             },
             {"id": "i3", "kind": "decision", "text": "Launch", "locked": True},
         ],

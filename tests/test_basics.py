@@ -157,7 +157,28 @@ def test_only_stock_phrases_without_speech_are_dropped(
     text: str, no_speech: float, invented: bool
 ) -> None:
     """A real "thank you" must stay, and so must longer sentences."""
-    segment: Segment = {"text": text, "no_speech_prob": no_speech, "words": []}
+    segment: Segment = {
+        "text": text,
+        "no_speech_prob": no_speech,
+        "compression_ratio": 1.0,
+        "words": [],
+    }
+    assert is_invented(segment) is invented
+
+
+@pytest.mark.parametrize(
+    ("ratio", "seconds", "invented"), [(14.6, 0.1, True), (14.6, 2.0, False), (1.4, 0.1, False)]
+)
+def test_loop_in_a_silence_is_dropped(ratio: float, seconds: float, invented: bool) -> None:
+    """Whisper repeated a sentence seven times within half a second. Somebody who really
+    repeats a word needs time for it."""
+    words = [word(f" {n}", 5 + n * seconds / 4, 5 + (n + 1) * seconds / 4) for n in range(4)]
+    segment: Segment = {
+        "text": "yeah yeah yeah yeah",
+        "no_speech_prob": 0.0,
+        "compression_ratio": ratio,
+        "words": words,
+    }
     assert is_invented(segment) is invented
 
 

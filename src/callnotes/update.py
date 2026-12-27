@@ -37,13 +37,17 @@ the notes so far, a few earlier lines for context, and new numbered lines. Reply
 {"title":"2 to 4 words","new":[ITEM],"changed":[{"id":"i1", ...ITEM}],\
 "answered":[{"id":"i2","line":9,"quote":"..."}]}
 ITEM is {"kind":"task|decision|question|point","text":"...","owner":"Me|Them|","deadline":"",\
-"line":3,"quote":"..."}
+"done":false,"line":3,"quote":"..."}
 - text: under 10 words, starts with a verb for tasks, without the owner or the deadline.
 - quote: the exact words copied from that one line that prove the item, without any change. \
 Under 15 words.
 - task: someone agreed to do it. decision: one side proposed it and the other agreed, even \
-with a short yes. question: nobody answered it yet. point: another fact worth remembering; \
-at most one per ten lines.
+with a short yes. question: nobody answered it yet. point: a fact the reader \
+would miss later: a rule, exception, number, limit, cause or problem. No small talk and no \
+progress reports.
+- done: true for a task that a later line says is finished. When that task is in the notes \
+already, put it in changed with "done":true and the line that says so.
+- Never list the same thing twice: what somebody does is a task, not also a decision.
 - new: only things not in the notes yet. changed: an existing item the new lines correct, with \
 the same id and the line and quote of the correction. answered: questions that got an answer. \
 When the answer settles something, such as a date, also add it to new as a decision.
@@ -55,6 +59,7 @@ _ITEM = {
     "text": {"type": "string"},
     "owner": {"type": "string", "enum": ["Me", "Them", ""]},
     "deadline": {"type": "string"},
+    "done": {"type": "boolean"},
     "line": {"type": "integer"},
     "quote": {"type": "string"},
 }
@@ -170,7 +175,7 @@ def _note_to_data(note: Note) -> dict[str, Any]:
     content = note.content
     data: dict[str, Any] = {"id": note.id, "kind": content.kind, "text": content.text}
     if isinstance(content, Task):
-        data |= {"owner": content.owner, "deadline": content.deadline}
+        data |= {"owner": content.owner, "deadline": content.deadline, "done": content.done}
     if isinstance(content, Question) and content.is_answered:
         data["answered"] = True
     if note.is_mine:
@@ -239,7 +244,8 @@ def _content(item: dict[str, Any], text: str) -> Content:
     """Read what an item says. An unknown kind becomes a point, so its text is kept."""
     match _text(item, "kind").lower():
         case Task.kind:
-            return make_task(_text(item, "owner"), text, _text(item, "deadline"))
+            task = make_task(_text(item, "owner"), text, _text(item, "deadline"))
+            return replace(task, done=item.get("done") is True)
         case Decision.kind:
             return Decision(text)
         case Question.kind:
@@ -256,7 +262,9 @@ def _changed(old: Content, item: dict[str, Any]) -> Content:
     new = _content({"kind": old.kind} | item, _text(item, "text") or old.text)
     if isinstance(old, Task) and isinstance(new, Task):
         moved = old.deadline != new.deadline
-        return replace(new, earlier_deadline=old.deadline if moved else old.earlier_deadline)
+        earlier = old.deadline if moved else old.earlier_deadline
+        # Models leave "done" out or write false when they only correct the words.
+        return replace(new, earlier_deadline=earlier, done=old.done or new.done)
     if isinstance(old, Question) and isinstance(new, Question):
         return replace(new, is_answered=old.is_answered)
     return new

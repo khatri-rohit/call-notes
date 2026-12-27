@@ -330,6 +330,7 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `update.py`        | Notes so far and new lines to better notes, including the prompt   |
 | `recycle.py`       | Moves a folder to the Windows recycle bin                          |
 | `store.py`         | Saves, finds and undoes pages. Reads calls from older versions     |
+| `samples.py`       | Made-up calls that `check-model` uses                              |
 | `report.py`        | A page to Markdown, and its opening sentence                       |
 | `page.py`          | A page to the web page, using `page.html`                          |
 | `clipboard.py`     | Copies text                                                        |

@@ -26,6 +26,9 @@ SUBTITLE_PHRASES = (
     "thanks for watching",
     "you",
 )
+# Whisper's own sign that it repeats itself. Speech is around 1.5.
+REPEATING_LIMIT = 2.4
+FASTEST_SPEECH = 8.0  # words per second. Nobody talks this fast
 NO_SPEECH_LIMIT = 0.1  # real speech scores close to 0, on a scale up to 1
 SENTENCE_ENDS = (".", "?", "!", "\u0964")  # the last one ends sentences in Hindi
 
@@ -46,6 +49,7 @@ class Segment(TypedDict):
 
     text: str
     no_speech_prob: float
+    compression_ratio: float
     words: list[Word]
 
 
@@ -129,13 +133,20 @@ def request_words(settings: Settings, chunk: wav.Samples, timeout: float = 1800)
 
 
 def is_invented(segment: Segment) -> bool:
-    """Whether this is a stock phrase that Whisper wrote although nobody spoke.
+    """Whether Whisper wrote this although nobody said it.
 
-    Both signs are needed: people do say "thank you", and noise can score high.
+    Either it is a stock phrase where Whisper hears no speech, or a loop: in a silence it
+    can repeat what came before, squeezed into one moment. Each needs two signs, since people
+    do say "thank you", and also "yeah yeah yeah yeah".
     """
     text = segment["text"].lower().strip(" .,!?")
     is_stock_phrase = text in SUBTITLE_PHRASES or text.startswith("subtitles by ")
-    return is_stock_phrase and segment["no_speech_prob"] >= NO_SPEECH_LIMIT
+    if is_stock_phrase and segment["no_speech_prob"] >= NO_SPEECH_LIMIT:
+        return True
+    words = segment["words"]
+    if not words or segment["compression_ratio"] <= REPEATING_LIMIT:
+        return False
+    return len(words) > FASTEST_SPEECH * (words[-1]["end"] - words[0]["start"])
 
 
 def group_words(words: Iterable[Word]) -> Iterator[tuple[float, str]]:
