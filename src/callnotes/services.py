@@ -29,7 +29,8 @@ def _compose(settings: Settings, *args: str) -> None:
         "SPEECH_IDLE_SECONDS": str(settings.speech_idle_seconds),
     }
     try:
-        subprocess.run(command, cwd=PROJECT_ROOT, env=env, check=True)
+        # Without its own stdin, Docker can freeze while we wait for Enter on ours.
+        subprocess.run(command, cwd=PROJECT_ROOT, env=env, check=True, stdin=subprocess.DEVNULL)
     except FileNotFoundError as e:
         raise CallNotesError("Docker is not installed, or not on the PATH.") from e
     except subprocess.CalledProcessError as e:

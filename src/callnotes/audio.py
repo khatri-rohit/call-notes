@@ -1,19 +1,15 @@
-"""Capture both sides of a call through WASAPI, the Windows audio system.
+"""Record both sides of a call to disk, in step with each other.
 
-"Me" is the microphone. "Them" is a loopback device: a copy of whatever Windows is
-playing on one speaker. Each side is a Track with its own file.
+Each side is a Track with its own file. What a Track listens to is a source.
 """
 
 import queue
 import shutil
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Self
+from typing import Self
 
 import numpy as np
 import pyaudiowpatch as pyaudio
@@ -21,100 +17,10 @@ import soxr
 
 from callnotes import wav
 from callnotes.models import CallNotesError, Speaker
+from callnotes.sources import DEVICE_HELP, Microphone, Source, TheirSource, open_stream
 from callnotes.storage import Call
 
-DEVICE_HELP = "Run: uv run callnotes devices"
 METER_HOLD_SECONDS = 0.3
-
-
-@dataclass(frozen=True)
-class AudioDevice:
-    """A microphone, or the loopback copy of a speaker."""
-
-    index: int
-    name: str
-    channels: int
-    sample_rate: int
-    is_loopback: bool
-
-    @classmethod
-    def from_info(cls, info: dict[str, Any]) -> Self:
-        """Build a device from the dictionary that PyAudio returns."""
-        return cls(
-            index=info["index"],
-            name=info["name"],
-            channels=info["maxInputChannels"],
-            sample_rate=int(info["defaultSampleRate"]),
-            is_loopback=bool(info.get("isLoopbackDevice")),
-        )
-
-
-@contextmanager
-def open_audio() -> Iterator[pyaudio.PyAudio]:
-    """Connect to the Windows audio system, and disconnect when the block ends."""
-    audio = pyaudio.PyAudio()
-    try:
-        yield audio
-    finally:
-        audio.terminate()
-
-
-def list_devices(audio: pyaudio.PyAudio) -> list[AudioDevice]:
-    """List every WASAPI device that can be recorded, both microphones and speakers."""
-    wasapi = audio.get_host_api_info_by_type(pyaudio.paWASAPI)["index"]
-    infos = (audio.get_device_info_by_index(i) for i in range(audio.get_device_count()))
-    return [
-        AudioDevice.from_info(info)
-        for info in infos
-        if info["hostApi"] == wasapi and info["maxInputChannels"] > 0
-    ]
-
-
-def choose_microphone(
-    audio: pyaudio.PyAudio, index: int | None = None, name: str = ""
-) -> AudioDevice:
-    """Pick by number, else by part of the name, else the Windows default."""
-    if index is not None:
-        return _device_by_index(audio, index, loopback=False)
-    if name:
-        return match_name(list_devices(audio), name, loopback=False)
-    default = audio.get_host_api_info_by_type(pyaudio.paWASAPI)["defaultInputDevice"]
-    if default < 0:
-        raise CallNotesError(f"No microphone found. Connect one. {DEVICE_HELP}")
-    return AudioDevice.from_info(audio.get_device_info_by_index(default))
-
-
-def choose_speaker(
-    audio: pyaudio.PyAudio, index: int | None = None, name: str = ""
-) -> AudioDevice:
-    """Pick by number, else by part of the name, else the default speaker's loopback."""
-    if index is not None:
-        return _device_by_index(audio, index, loopback=True)
-    if name:
-        return match_name(list_devices(audio), name, loopback=True)
-    try:
-        return AudioDevice.from_info(audio.get_default_wasapi_loopback())
-    except (OSError, LookupError) as e:
-        raise CallNotesError(f"No speaker found to record. {DEVICE_HELP}") from e
-
-
-def _device_by_index(audio: pyaudio.PyAudio, index: int, *, loopback: bool) -> AudioDevice:
-    """Find a microphone or speaker by the number that "devices" shows."""
-    for device in list_devices(audio):
-        if device.index == index and device.is_loopback == loopback:
-            return device
-    kind = "speaker" if loopback else "microphone"
-    raise CallNotesError(f"There is no {kind} number {index}. {DEVICE_HELP}")
-
-
-def match_name(devices: list[AudioDevice], name: str, *, loopback: bool) -> AudioDevice:
-    """Find the one device whose name contains this text, or fail if it is unclear."""
-    kind = "speaker" if loopback else "microphone"
-    found = [d for d in devices if d.is_loopback == loopback and name.lower() in d.name.lower()]
-    if len(found) != 1:
-        problem = "matches several devices" if found else "is not connected"
-        raise CallNotesError(f"The {kind} '{name}' from your settings {problem}. {DEVICE_HELP}")
-    return found[0]
 
 
 def missing_samples(elapsed: float, written: int, incoming: int) -> int:
@@ -128,15 +34,15 @@ def missing_samples(elapsed: float, written: int, incoming: int) -> int:
 
 
 class Track:
-    """Records one device to one WAV file.
+    """Records one source to one WAV file.
 
     Windows delivers audio on its own thread, which only fills a queue. A second thread
     empties the queue, converts the audio and saves it, so slow disks cause no gaps.
     """
 
-    def __init__(self, audio: pyaudio.PyAudio, device: AudioDevice, path: Path) -> None:
-        """Open the device and the file, without recording yet."""
-        self.device = device
+    def __init__(self, audio: pyaudio.PyAudio, source: Source, path: Path) -> None:
+        """Open the source and the file, without recording yet."""
+        self.source = source
         self.peak = 0.0
         self.error: Exception | None = None
         self._level = 0.0
@@ -145,18 +51,9 @@ class Track:
         self._written = 0
         self._queue: queue.Queue[tuple[float, bytes] | None] = queue.Queue()
         self._resampler = soxr.ResampleStream(
-            device.sample_rate, wav.SAMPLE_RATE, 1, dtype="int16"
+            source.sample_rate, wav.SAMPLE_RATE, 1, dtype="int16"
         )
-        self._stream = audio.open(
-            format=pyaudio.paInt16,
-            channels=device.channels,
-            rate=device.sample_rate,
-            input=True,
-            input_device_index=device.index,
-            frames_per_buffer=device.sample_rate // 10,
-            stream_callback=self._on_audio,
-            start=False,
-        )
+        self._stream = open_stream(audio, source, self._on_audio, self._on_error)
         self._file = wav.open_writer(path)
         self._writer = threading.Thread(target=self._write_loop)
 
@@ -175,20 +72,23 @@ class Track:
         """Begin recording. Both tracks get the same start time, so they line up."""
         self._started_at = started_at
         self._writer.start()
-        self._stream.start_stream()
+        self._stream.start()
 
     def stop(self) -> None:
-        """Stop the device, save everything still queued, and close the file."""
+        """Stop the source, save everything still queued, and close the file."""
         self._stream.close()
         if self._writer.is_alive():
             self._queue.put(None)
             self._writer.join()
         self._file.close()
 
-    def _on_audio(self, data: bytes, *_: object) -> tuple[None, int]:
-        """Receive one buffer from Windows and queue it for the writer thread."""
+    def _on_audio(self, data: bytes) -> None:
+        """Receive one buffer and queue it for the writer thread."""
         self._queue.put((time.monotonic(), data))
-        return None, pyaudio.paContinue
+
+    def _on_error(self, error: Exception) -> None:
+        """Remember why the source stopped."""
+        self.error = error
 
     def _write_loop(self) -> None:
         """Save queued audio until stop() sends None. Errors are kept in self.error."""
@@ -200,7 +100,7 @@ class Track:
 
     def _save_buffer(self, arrived_at: float, data: bytes) -> None:
         """Mix to mono, convert to 16 kHz, and write, filling any silent gap first."""
-        frames = np.frombuffer(data, np.int16).reshape(-1, self.device.channels)
+        frames = np.frombuffer(data, np.int16).reshape(-1, self.source.channels)
         mono = frames.mean(axis=1).astype(np.int16)
         self._level = float(np.sqrt(np.mean(mono.astype(np.float32) ** 2)))
         self._last_audio_at = arrived_at
@@ -224,14 +124,14 @@ class Recorder:
     def __init__(
         self,
         audio: pyaudio.PyAudio,
-        microphone: AudioDevice,
-        speaker: AudioDevice,
+        me: Microphone,
+        them: TheirSource,
         call: Call,
     ) -> None:
-        """Set what to record. Devices are opened when the "with" block starts."""
+        """Set what to record. Sources are opened when the "with" block starts."""
         self.tracks: dict[Speaker, Track] = {}
         self._audio = audio
-        self._devices = {Speaker.ME: microphone, Speaker.THEM: speaker}
+        self._sources: dict[Speaker, Source] = {Speaker.ME: me, Speaker.THEM: them}
         self._call = call
         self._started_at = 0.0
 
@@ -241,17 +141,19 @@ class Recorder:
         return time.monotonic() - self._started_at
 
     def __enter__(self) -> Self:
-        """Open both devices, then start them together. If one fails, clean up both."""
+        """Open both sources, then start them together. If one fails, clean up both."""
         self._call.folder.mkdir(parents=True)
         try:
-            for speaker, device in self._devices.items():
-                self.tracks[speaker] = Track(self._audio, device, self._call.audio(speaker))
+            for speaker, source in self._sources.items():
+                self.tracks[speaker] = Track(self._audio, source, self._call.audio(speaker))
             self._started_at = time.monotonic()
             for track in self.tracks.values():
                 track.start(self._started_at)
-        except OSError as e:
+        except (OSError, CallNotesError) as e:
             self._stop_all()
             shutil.rmtree(self._call.folder)
+            if isinstance(e, CallNotesError):
+                raise
             raise CallNotesError(f"Could not open an audio device: {e}. {DEVICE_HELP}") from e
         return self
 

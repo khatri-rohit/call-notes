@@ -4,9 +4,9 @@ Never forget what was agreed on a call. call-notes records a call on your Window
 a transcript, and opens a page of notes when you hang up: your tasks first, then what others
 owe you, decisions, open questions and a summary.
 
-You choose one microphone and one speaker, and only those two are recorded. It works with any
-call app that plays through that speaker, such as Zoom, Teams or Google Meet. Nothing joins
-the call and no app needs connecting.
+You choose your microphone and one app, such as Zoho Cliq, and only those two are recorded.
+You can also record a whole speaker, which works with any call app. Nothing joins the call
+and no app needs connecting.
 
 - **Private by default.** Audio never leaves your PC. With the default settings, neither
   does the transcript. If you choose a cloud model for the summary, the transcript text is
@@ -68,10 +68,29 @@ the video. Press **Enter**, and the notes open in your browser. If a meter stays
 | In the notes | Comes from |
 |---|---|
 | **Me** | The microphone you choose |
-| **Them** | Everything played on the speaker or headset you choose |
+| **Them** | One app, or everything played on the speaker or headset you choose |
 
-Nothing else is recorded. By default, these are your Windows default devices. To see all of
-them, with their numbers:
+Nothing else is recorded. By default, these are your Windows default devices.
+
+### Record only one app
+
+Music, other apps and their notifications are left out. Open the app first, then:
+
+```
+uv run callnotes record --app cliq
+```
+
+`uv run callnotes apps` lists the names. To do this for every call, put `APP=cliq` in `.env`.
+
+- **Use the desktop app, not the browser.** From a browser, the sound of all its tabs is
+  recorded.
+- If the app restarts during a call, recording continues when it is back.
+- With some apps, the first word after a silence at the start of a call can be missing.
+- This needs Windows 11 or a recent Windows 10.
+
+### Record a whole speaker
+
+To see all devices, with their numbers:
 
 ```
 uv run callnotes devices
@@ -91,14 +110,13 @@ MICROPHONE=PHOCUS
 SPEAKER=Realtek HD Audio
 ```
 
-`record` shows both devices when it starts, so you can check them. The speaker must be the
-one you hear the call through. The whole speaker is recorded, not a single app, so music or
-notifications on it are recorded too.
+`record` shows both sides when it starts, so you can check them. The speaker must be the one
+you hear the call through. Music and notifications on it are recorded too.
 
 ## Record a call
 
 1. Put on headphones. Otherwise your microphone also picks up the other side.
-2. Mute music and other apps, because everything that speaker plays is recorded.
+2. If you record a whole speaker, mute music and other apps.
 3. Tell everyone you are recording.
 4. Run `uv run callnotes record` in the project folder.
 5. Press **Enter** when the call ends, and leave the window open until the notes appear.
@@ -114,6 +132,8 @@ Each call gets its own folder, named after its date and time, in `../call-notes-
 | `notes.md`           | The same notes as plain text, with the transcript  |
 | `transcript.txt`     | The transcript alone                               |
 | `me.wav`, `them.wav` | The two recordings, about 230 MB per hour together |
+| `note.json`, `transcript.json` | The same notes and transcript as data, for other programs |
+| `history`            | Earlier versions of `note.json`, kept when you redo the notes |
 
 ### What to expect
 
@@ -130,7 +150,10 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | ------------------------------- | ----------------------------------------------------------------- |
 | `uv run callnotes record`       | Record until you press Enter, then write the notes                |
 | `uv run callnotes process`      | Redo the notes of the latest call. Add a folder name for another  |
+| `uv run callnotes record --app cliq` | Record only that app and your microphone                     |
+| `uv run callnotes apps`         | List the apps that can be recorded                                |
 | `uv run callnotes devices`      | List microphones and speakers                                     |
+| `uv run callnotes check-model`  | Test the summary model with a made-up call                        |
 | `uv run callnotes settings`     | Check your settings and show the active values                    |
 | `uv run callnotes status`       | Show whether the speech container runs, and disk use              |
 | `uv run callnotes start`        | Start the speech container early, which saves time after the call |
@@ -150,13 +173,14 @@ a recording starts.
 | `KEEP_AUDIO`            | `no` permanently deletes the audio once the notes are written            |
 | `OPEN_NOTES`            | `yes` opens the notes in the browser when they are ready                 |
 | `MICROPHONE`, `SPEAKER` | Part of a device name. Blank uses the Windows default                    |
+| `APP`                   | Record only this app instead of the whole speaker, such as `cliq`        |
 | `SPEECH_DEVICE`         | `cuda` for an NVIDIA GPU, `cpu` for any PC (much slower)                 |
 | `SPEECH_MODEL`          | Whisper model in faster-whisper format                                   |
 | `LANGUAGE`              | Language spoken, such as `en` or `hi`. Blank detects it                  |
 | `VOCABULARY`            | Names and terms that get misheard, separated by commas                   |
 | `SPEECH_PORT`           | Port of the speech container. Change it if 8010 is taken                 |
 | `SPEECH_MEMORY`         | Most memory the speech container may use                                 |
-| `SPEECH_IDLE_SECONDS`   | Idle time before the speech model leaves the GPU                         |
+| `SPEECH_IDLE_SECONDS`   | Idle time before the speech model leaves the GPU. `stop` frees it at once |
 | `SUMMARY_PROVIDER`      | `ollama`, or `openai` for any OpenAI-compatible provider                 |
 | `SUMMARY_URL`           | Address of the provider                                                  |
 | `SUMMARY_MODEL`         | Model that writes the notes                                              |
@@ -199,7 +223,9 @@ and run `uv run callnotes process`.
 
 | Problem                                 | What to do                                                                                                      |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The `them` meter stays flat | The call plays on another speaker. [Choose it](#choose-what-gets-recorded) |
+| The `them` meter stays flat | The call plays in another app or on another speaker. [Choose it](#choose-what-gets-recorded) |
+| "The app ... is not running" | Open the app first. `uv run callnotes apps` shows the exact name |
+| "Windows cannot record this app" | Record the whole speaker instead, with `--speaker` |
 | The `me` meter stays flat | [Choose another microphone](#choose-what-gets-recorded), and check that Windows lets desktop apps use it |
 | "Is Docker Desktop running?"            | Start Docker Desktop and wait until it is ready                                                                 |
 | Docker reports a GPU or NVIDIA error    | Update the NVIDIA driver, or set `SPEECH_DEVICE=cpu`                                                            |
@@ -218,8 +244,8 @@ microphone ──────────> me.wav ───┐
 speakers (loopback) ─> them.wav ─┘   (Docker)                           notes.md
 ```
 
-1. **Record.** Windows can hand out a copy of what a speaker is playing, called loopback.
-   That is "Them"; the microphone is "Me". Two files means we always know which side spoke.
+1. **Record.** Windows can hand out a copy of what one app or one speaker is playing, called
+   loopback. That is "Them"; the microphone is "Me". Two files means we always know which side spoke.
 2. **Transcribe.** Each file goes to Whisper in pieces of up to 5 minutes. The words that
    come back are joined into lines, and both sides are merged by time.
 3. **Summarize.** A language model turns the transcript into fixed fields (decisions, action
@@ -238,12 +264,19 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `config.py`        | Reads and checks the settings                                      |
 | `storage.py`       | Where files live: `Call` is one call's folder                      |
 | `wav.py`           | The one audio format used everywhere                               |
-| `audio.py`         | Finds devices and records: `Track` is one side, `Recorder` is both |
+| `apps.py`          | Finds running apps, and which of their processes makes sound       |
+| `loopback.py`      | Records one app, through Windows                                   |
+| `sources.py`       | What can be recorded: a microphone, a speaker or one app           |
+| `audio.py`         | Records: `Track` is one side, `Recorder` is both                   |
 | `transcription.py` | Recordings to timed lines of text                                  |
+| `llm.py`           | Sends a request to the language model                              |
 | `summary.py`       | Transcript to `CallNotes`, including the prompt                    |
+| `notes.py`         | Saves notes and transcript as data                                 |
 | `report.py`        | Notes and transcript to Markdown                                   |
 | `page.py`          | Notes to the web page, using `page.html`                           |
 | `services.py`      | Starts Whisper, checks the summary provider                        |
+| `checks.py`        | Tests a language model with a made-up call                         |
+| `pipeline.py`      | All steps after a recording, without printing                      |
 | `cli.py`           | The commands, and everything printed on screen                     |
 
 ### Check your changes

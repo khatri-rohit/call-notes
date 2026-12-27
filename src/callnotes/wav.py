@@ -11,6 +11,11 @@ import numpy.typing as npt
 SAMPLE_RATE = 16_000
 SILENCE_LEVEL = 30  # quieter than this counts as silence; the maximum is 32767
 
+# Quiet audio is raised until its loudest moments reach this level.
+SPEECH_LEVEL = 8_000
+SPEECH_PERCENTILE = 99.5  # ignores the few loudest samples, such as a click
+MAX_GAIN = 20.0
+
 Samples = npt.NDArray[np.int16]
 
 
@@ -35,6 +40,17 @@ def encode(samples: Samples) -> bytes:
     with open_writer(buffer) as writer:
         writer.writeframes(samples.tobytes())
     return buffer.getvalue()
+
+
+def raise_volume(samples: Samples) -> Samples:
+    """Make quiet speech louder, because Whisper mishears it more often. Speech that is
+    already loud stays as it is."""
+    loudness = float(np.percentile(np.abs(samples.astype(np.float32)), SPEECH_PERCENTILE))
+    gain = min(SPEECH_LEVEL / max(loudness, 1.0), MAX_GAIN)
+    if gain <= 1:
+        return samples
+    louder: Samples = np.clip(samples * gain, -32768, 32767).astype(np.int16)
+    return louder
 
 
 def is_silent(samples: Samples) -> bool:

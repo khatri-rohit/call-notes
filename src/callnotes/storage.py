@@ -36,6 +36,21 @@ class Call:
         return self.folder / "transcript.txt"
 
     @property
+    def transcript_data(self) -> Path:
+        """The transcript as data, with exact times."""
+        return self.folder / "transcript.json"
+
+    @property
+    def note(self) -> Path:
+        """The notes as data. The Markdown and web page are written from the same notes."""
+        return self.folder / "note.json"
+
+    @property
+    def history(self) -> Path:
+        """The folder with earlier versions of note.json."""
+        return self.folder / "history"
+
+    @property
     def notes(self) -> Path:
         """The finished notes in Markdown."""
         return self.folder / "notes.md"
@@ -62,6 +77,11 @@ def find_call(settings: Settings, name: str | None) -> Call:
     for call in map(Call, folders):
         if call.audio(Speaker.ME).exists():
             return call
+    if name and Call(calls / name).transcript.exists():
+        raise CallNotesError(
+            f"The audio of {name} was deleted, so its notes cannot be redone. "
+            f"Its transcript and notes are still in {calls / name}"
+        )
     raise CallNotesError(f"No recording found at {calls / name if name else calls}")
 
 

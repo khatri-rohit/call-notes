@@ -1,19 +1,33 @@
 """Tests for the logic that can go wrong quietly. No audio devices or services needed."""
 
+import dataclasses
+import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
-from callnotes import wav
-from callnotes.audio import AudioDevice, match_name, missing_samples
+from callnotes import apps, checks, pipeline, wav
+from callnotes.apps import App, match_app
+from callnotes.audio import missing_samples
+from callnotes.cli import build_parser
 from callnotes.config import load_settings
 from callnotes.models import ActionItem, CallNotes, CallNotesError, Speaker, Utterance
+from callnotes.notes import save_note
 from callnotes.page import build_page
 from callnotes.report import format_notes, format_transcript
-from callnotes.storage import Call
+from callnotes.sources import AudioDevice, match_name
+from callnotes.storage import Call, find_call
 from callnotes.summary import build_prompt, parse_notes, split_transcript
-from callnotes.transcription import CHUNK_SECONDS, Word, group_words, split_audio
+from callnotes.transcription import (
+    CHUNK_SECONDS,
+    Segment,
+    Word,
+    group_words,
+    is_invented,
+    split_audio,
+)
 
 
 def word(text: str, start: float, end: float) -> Word:
@@ -178,3 +192,182 @@ def test_page_puts_my_tasks_first_and_escapes_call_text() -> None:
     assert page.index("write script") < page.index("send &lt;docs&gt;")
     assert "Call on Thursday, 24 December 2026 at 09:59" in page
     assert "<script>alert" not in page
+
+
+NOTES = CallNotes("We launch.", ["k"], ["27 January"], [ActionItem("Me", "t", "")], [])
+
+
+@pytest.mark.parametrize(
+    ("text", "no_speech", "invented"),
+    [
+        (" Thanks for watching!", 0.6, True),
+        (" Subtitles by the Example community", 0.6, True),
+        (" Thank you.", 0.0, False),
+        (" Thank you, I will send it.", 0.6, False),
+    ],
+)
+def test_only_stock_phrases_without_speech_are_dropped(
+    text: str, no_speech: float, invented: bool
+) -> None:
+    """A real "thank you" must stay, and so must longer sentences."""
+    segment: Segment = {"text": text, "no_speech_prob": no_speech, "words": []}
+    assert is_invented(segment) is invented
+
+
+def test_quiet_speech_is_raised_and_loud_speech_is_not() -> None:
+    """The recording keeps its length, and nothing may overflow into noise."""
+    quiet = np.tile(np.array([400, -400], np.int16), 8_000)
+    raised = wav.raise_volume(quiet)
+    assert len(raised) == len(quiet) and raised.max() == wav.SPEECH_LEVEL
+    loud = np.tile(np.array([20_000, -20_000], np.int16), 8_000)
+    assert np.array_equal(wav.raise_volume(loud), loud)
+    quiet[0] = 30_000  # a click must be cut off at the limit, not wrap around
+    assert wav.raise_volume(quiet)[0] == 32_767
+
+
+CLIQ = App("Cliq", 10, has_sound=True)
+APPS = [CLIQ, App("Cliq", 11), App("ClickUp", 20), App("Click Helper", 21)]
+
+
+@pytest.mark.parametrize("wanted", ["cliq", "CLIQ.exe", "liq", "10"])
+def test_app_is_found_by_name_or_number(wanted: str) -> None:
+    """Of two copies of one app, the one that uses sound is meant."""
+    assert match_app(APPS, wanted) == CLIQ
+
+
+@pytest.mark.parametrize(
+    ("wanted", "message"),
+    [("zoom", "not running"), ("click", "several apps: Click Helper, ClickUp")],
+)
+def test_unclear_app_is_refused(wanted: str, message: str) -> None:
+    """Recording the wrong app would lose the call, so it must never guess."""
+    with pytest.raises(CallNotesError, match=message):
+        match_app(APPS, wanted)
+
+
+def test_copies_of_an_app_need_a_number() -> None:
+    """When nothing tells two copies apart, the message must show their numbers."""
+    with pytest.raises(CallNotesError, match="10, 11"):
+        match_app([App("Cliq", 10), App("Cliq", 11)], "cliq")
+
+
+@pytest.mark.parametrize(
+    ("sounds", "expected"),
+    [
+        ({}, 10),  # nothing plays yet
+        ({12: True}, 10),  # started by the app itself, so Windows includes it
+        ({14: True}, 13),  # deeper down, so the process above the sound is needed
+        ({12: False, 14: True}, 13),  # the one that is playing now matters most
+        ({99: True}, 10),  # another program
+    ],
+)
+def test_recording_follows_the_process_that_makes_sound(
+    monkeypatch: pytest.MonkeyPatch, sounds: dict[int, bool], expected: int
+) -> None:
+    """Windows leaves out sound from deeper processes, which would lose the other side."""
+    above = {12: [12, 10, 1], 14: [14, 13, 10, 1], 99: [99, 1]}
+    monkeypatch.setattr(apps, "_has_name", lambda *_: True)
+    monkeypatch.setattr(apps, "_sound_sessions", lambda: sounds)
+    monkeypatch.setattr(apps, "_with_ancestors", above.__getitem__)
+    assert apps.process_to_record(CLIQ) == expected
+
+
+def test_restarted_app_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a restart the number is new. While the app is closed there is none."""
+    monkeypatch.setattr(apps, "_has_name", lambda *_: False)
+    monkeypatch.setattr(apps, "_sound_sessions", dict)
+    monkeypatch.setattr(apps, "_process_names", lambda: {30: "Cliq", 31: "Other"})
+    monkeypatch.setattr(
+        apps, "_running_apps", lambda _, ids: [App("Cliq", process_id) for process_id in ids]
+    )
+    assert apps.process_to_record(CLIQ) == 30
+    monkeypatch.setattr(apps, "_process_names", dict)
+    assert apps.process_to_record(CLIQ) is None
+
+
+def test_app_and_speaker_cannot_be_combined() -> None:
+    """Both say who "Them" is, so giving both is a mistake."""
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["record", "--app", "cliq", "--speaker", "3"])
+
+
+def test_redoing_notes_keeps_the_earlier_ones(tmp_path: Path) -> None:
+    """Each version must survive, with a revision that counts up."""
+    call = Call(tmp_path)
+    versions = [dataclasses.replace(NOTES, summary=text) for text in ("one", "two", "three")]
+    assert [save_note(call, notes) for notes in versions] == [1, 2, 3]
+    current = json.loads(call.note.read_text(encoding="utf-8"))
+    assert (current["summary"], current["revision"]) == ("three", 3)
+    kept = [json.loads(f.read_text(encoding="utf-8")) for f in sorted(call.history.iterdir())]
+    assert [(old["summary"], old["revision"]) for old in kept] == [("one", 1), ("two", 2)]
+
+
+def _fake_pipeline(monkeypatch: pytest.MonkeyPatch, lines: list[Utterance]) -> None:
+    """Replace Whisper and the language model with fixed answers."""
+    monkeypatch.setattr(pipeline, "prepare_services", lambda *_: None)
+    monkeypatch.setattr(pipeline, "transcribe_call", lambda *_: lines)
+    monkeypatch.setattr(pipeline, "summarize", lambda *_: NOTES)
+
+
+def _recorded_call(folder: Path) -> Call:
+    """Create a call folder with two empty recordings."""
+    folder.mkdir(parents=True)
+    call = Call(folder)
+    for speaker in Speaker:
+        call.audio(speaker).write_bytes(b"")
+    return call
+
+
+def test_pipeline_saves_every_file_and_then_deletes_the_audio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The transcript must keep exact times, and KEEP_AUDIO=no must be respected."""
+    _fake_pipeline(monkeypatch, [Utterance(1.25, Speaker.THEM, "hello")])
+    settings = load_settings(
+        tmp_path, {"CALLNOTES_KEEP_AUDIO": "no", "CALLNOTES_DATA_DIR": str(tmp_path)}
+    )
+    call = _recorded_call(tmp_path / "calls" / "x")
+    assert pipeline.write_notes(settings, call, lambda _: None) == NOTES
+    names = {path.name for path in call.folder.iterdir()}
+    assert names == {
+        "history", "note.json", "notes.html", "notes.md", "transcript.json", "transcript.txt",
+    }  # fmt: skip
+    data = json.loads(call.transcript_data.read_text(encoding="utf-8"))
+    assert data["lines"] == [{"start": 1.25, "speaker": "Them", "text": "hello"}]
+    with pytest.raises(CallNotesError, match="audio of x was deleted"):
+        find_call(settings, "x")
+
+
+def test_audio_is_kept_when_nobody_spoke_or_a_step_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without finished notes, the recording is all there is, so it must stay."""
+    settings = load_settings(tmp_path, {"CALLNOTES_KEEP_AUDIO": "no"})
+    call = _recorded_call(tmp_path / "x")
+    _fake_pipeline(monkeypatch, [])
+    assert pipeline.write_notes(settings, call, lambda _: None) is None
+
+    def fail(*_: Any) -> CallNotes:
+        """Stand in for a language model that cannot be reached."""
+        raise CallNotesError("offline")
+
+    _fake_pipeline(monkeypatch, [Utterance(1, Speaker.ME, "hello")])
+    monkeypatch.setattr(pipeline, "summarize", fail)
+    with pytest.raises(CallNotesError, match="offline"):
+        pipeline.write_notes(settings, call, lambda _: None)
+    assert all(call.audio(speaker).exists() for speaker in Speaker)
+
+
+def test_model_check_accepts_right_notes_and_names_each_mistake() -> None:
+    """A model that misses the corrected deadline must fail exactly that check."""
+    tasks = [
+        ActionItem("Me", "Send the pricing text", "Wednesday"),
+        ActionItem("Them", "List search keywords", "Monday"),
+    ]
+    right = CallNotes("", [], ["Launch on 27 January"], tasks, ["Who writes the help pages?"])
+    assert all(checks.judge(right).values())
+    late = dataclasses.replace(tasks[0], deadline="Tuesday")
+    wrong = checks.judge(dataclasses.replace(right, action_items=[late, tasks[1]]))
+    assert [question for question, passed in wrong.items() if not passed] == [
+        "Its corrected deadline is used"
+    ]

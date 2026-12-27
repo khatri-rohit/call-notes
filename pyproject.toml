@@ -7,8 +7,11 @@ requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    "comtypes>=1.4",
     "numpy>=2,<3",
+    "psutil>=6",
     "pyaudiowpatch>=0.2.12.9",
+    "pycaw>=20251023",
     "requests>=2.32,<3",
     "soxr>=0.5,<2",
 ]
@@ -45,5 +48,10 @@ strict = true
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["pyaudiowpatch.*", "soxr.*"]
+module = ["psutil.*", "pyaudiowpatch.*", "pycaw.*", "soxr.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Its types do not describe the Windows interfaces that we declare ourselves.
+module = ["comtypes.*"]
+follow_imports = "skip"

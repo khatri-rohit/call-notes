@@ -11,17 +11,17 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
+from typing import assert_never
 
 import numpy as np
 import requests
 
-from callnotes import audio, report, services, storage
+from callnotes import apps, audio, checks, pipeline, report, services, sources, storage
 from callnotes.config import Settings, load_settings
 from callnotes.models import CallNotesError, Speaker
-from callnotes.page import build_page
+from callnotes.pipeline import Stage, SummarizingPart, Transcribed
+from callnotes.sources import OneApp, TheirSource
 from callnotes.storage import Call
-from callnotes.summary import summarize
-from callnotes.transcription import transcribe_call
 
 METER_WIDTH = 10
 METER_FLOOR_DB = -60  # level of an empty meter; a full one is 0 dB
@@ -34,20 +34,30 @@ def record(args: argparse.Namespace, settings: Settings) -> None:
     """Record until the user presses Enter, then write the notes."""
     storage.create_data_folders(settings)
     call = storage.new_call(settings)
-    with audio.open_audio() as system:
-        microphone = audio.choose_microphone(system, args.mic, settings.microphone)
-        speaker = audio.choose_speaker(system, args.speaker, settings.speaker)
-        print(f"Me:   {microphone.name}\nThem: {speaker.name}")
+    with sources.open_audio() as system:
+        me = sources.choose_microphone(system, args.mic, settings.microphone)
+        app = args.app or (settings.app if args.speaker is None else "")
+        them: TheirSource = (
+            OneApp(apps.find_app(app))
+            if app
+            else sources.choose_speaker(system, args.speaker, settings.speaker)
+        )
+        print(f"Me:   {me.name}\nThem: {them.name}")
+        if isinstance(them, OneApp) and them.app.is_browser:
+            print("WARNING: This is a browser, so the sound of all its tabs is recorded.")
         print("Tell everyone on the call that you are recording.")
         print("Press ENTER when the call ends.\n")
-        with audio.Recorder(system, microphone, speaker, call) as recorder:
+        with audio.Recorder(system, me, them, call) as recorder:
             _show_meters(recorder, args.seconds)
 
     print(f"\n\nCall saved: {call.folder}\nWriting your notes...")
     for side, track in recorder.tracks.items():
         if track.was_silent:
             who = "Your microphone" if side is Speaker.ME else "The other side"
-            print(f"WARNING: {who} was silent ({track.device.name}). {audio.DEVICE_HELP}")
+            help_text = (
+                apps.APPS_HELP if isinstance(track.source, OneApp) else sources.DEVICE_HELP
+            )
+            print(f"WARNING: {who} was silent ({track.source.name}). {help_text}")
     _write_notes(settings, call)
 
 
@@ -58,11 +68,11 @@ def process(args: argparse.Namespace, settings: Settings) -> None:
 
 def devices(_args: argparse.Namespace, _settings: Settings) -> None:
     """List the microphones and speakers that can be recorded."""
-    with audio.open_audio() as system:
-        found = audio.list_devices(system)
+    with sources.open_audio() as system:
+        found = sources.list_devices(system)
         defaults = {
-            audio.choose_microphone(system).index,
-            audio.choose_speaker(system).index,
+            sources.choose_microphone(system).device.index,
+            sources.choose_speaker(system).device.index,
         }
     for title, is_loopback in (
         ("Microphones (--mic N)", False),
@@ -73,6 +83,27 @@ def devices(_args: argparse.Namespace, _settings: Settings) -> None:
             if device.is_loopback == is_loopback:
                 mark = "  <- default" if device.index in defaults else ""
                 print(f"  {device.index:3}  {device.name}{mark}")
+
+
+def show_apps(_args: argparse.Namespace, _settings: Settings) -> None:
+    """List the apps that can be recorded on their own."""
+    print("Apps (--app NAME, or --app NUMBER when a name appears twice)")
+    for app in apps.list_apps():
+        state = "playing sound" if app.is_playing else "uses sound" if app.has_sound else ""
+        print(f"  {app.process_id:6}  {app.name:28} {state}".rstrip())
+    print("An app without a window may be missing here, but its name still works.")
+
+
+def check_model(_args: argparse.Namespace, settings: Settings) -> None:
+    """Test whether the language model writes correct notes, using a made-up call."""
+    services.check_summary_provider(settings)
+    print(f"Asking {settings.summary_model} for notes of a made-up call...")
+    results = checks.check_model(settings)
+    for question, passed in results.items():
+        print(f"  {'ok    ' if passed else 'FAILED'}  {question}")
+    if not all(results.values()):
+        raise CallNotesError("This model makes mistakes that would end up in your notes.")
+    print("This model is good enough for call notes.")
 
 
 def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
@@ -95,7 +126,7 @@ def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
 
 def start(_args: argparse.Namespace, settings: Settings) -> None:
     """Start the speech container before it is needed."""
-    _start_services(settings)
+    pipeline.prepare_services(settings, _print_event)
 
 
 def stop(_args: argparse.Namespace, settings: Settings) -> None:
@@ -121,6 +152,8 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
     print("This permanently deletes:")
     for folder in folders:
         print(f"  {folder}  ({storage.folder_size_gb(folder):.2f} GB)")
+    if args.what in ("calls", "all"):
+        print("That includes every recording, transcript and note.")
     if input("Type yes to continue: ").strip().lower() != "yes":
         print("Nothing was deleted.")
         return
@@ -129,47 +162,46 @@ def clean(args: argparse.Namespace, settings: Settings) -> None:
     print("Deleted.")
 
 
-def _start_services(settings: Settings) -> None:
-    """Start Whisper, download its model if missing, and check the summary provider."""
-    storage.create_data_folders(settings)
-    print("Starting services...")
-    services.start_speech_server(settings)
-    if not services.has_speech_model(settings):
-        print(f"Downloading {settings.speech_model} (one time, about 1.6 GB)...")
-        services.download_speech_model(settings)
-    services.check_summary_provider(settings)
-    print("Ready.")
-
-
 def _write_notes(settings: Settings, call: Call) -> None:
-    """Transcribe and summarize a recording, save the notes, and open them."""
+    """Turn a recording into notes, show them, and open the page."""
     try:
-        _start_services(settings)
-        print("\nTranscribing...")
-        lines = transcribe_call(settings, call, _show_progress)
-        if not lines:
-            print("No speech was found in this recording, so there is nothing to summarize.")
-            return
-        transcript = report.format_transcript(lines)
-        call.transcript.write_text(transcript, encoding="utf-8")
-        print("Summarizing...")
-        summary = summarize(
-            settings, transcript, lambda part, total: print(f"  part {part} of {total}")
-        )
+        notes = pipeline.write_notes(settings, call, _print_event)
     except (CallNotesError, requests.RequestException) as e:
         raise CallNotesError(
             f"{e}\nYour recording is safe. Try again with:\n"
             f"  uv run callnotes process {call.name}"
         ) from e
-    notes = report.format_notes(call.name, summary)
-    call.notes.write_text(report.format_report(notes, transcript), encoding="utf-8")
-    call.page.write_text(build_page(call.name, summary, lines), encoding="utf-8")
-    print(f"\n{notes}\nSaved: {call.page}")
+    if notes is None:
+        print("No speech was found in this recording, so there is nothing to summarize.")
+        return
+    print(f"\n{report.format_notes(call.name, notes)}\nSaved: {call.page}")
     if not settings.keep_audio:
-        storage.delete_audio(call)
         print("Audio deleted, because KEEP_AUDIO is no.")
     if settings.open_notes:
         webbrowser.open(call.page.as_uri())
+
+
+def _print_event(event: pipeline.Event) -> None:
+    """Show what the pipeline is doing."""
+    match event:
+        case Stage.STARTING_SERVICES:
+            print("Starting services...")
+        case Stage.DOWNLOADING_SPEECH_MODEL:
+            print("Downloading the speech model (one time, about 1.6 GB)...")
+        case Stage.SERVICES_READY:
+            print("Ready.")
+        case Stage.TRANSCRIBING:
+            print("\nTranscribing...")
+        case Stage.SUMMARIZING:
+            print("Summarizing...")
+        case Transcribed(speaker, done, total):
+            position = f"{report.format_time(done)} / {report.format_time(total)}"
+            end = "\n" if done >= total else ""
+            print(f"\r  {speaker}: {position}", end=end, flush=True)
+        case SummarizingPart(number, total_parts):
+            print(f"  part {number} of {total_parts}")
+        case _:
+            assert_never(event)
 
 
 def _show_meters(recorder: audio.Recorder, max_seconds: float | None) -> None:
@@ -186,7 +218,7 @@ def _show_meters(recorder: audio.Recorder, max_seconds: float | None) -> None:
             print(f"\r  REC {report.format_time(elapsed)}   {meters} ", end="", flush=True)
             for track in recorder.tracks.values():
                 if track.error:
-                    print(f"\nRecording problem on {track.device.name}: {track.error}")
+                    print(f"\nRecording problem on {track.source.name}: {track.error}")
                     return
             if max_seconds and elapsed >= max_seconds:
                 return
@@ -207,12 +239,6 @@ def _meter(level: float) -> str:
     return "#" * filled + "." * (METER_WIDTH - filled)
 
 
-def _show_progress(speaker: Speaker, done: float, total: float) -> None:
-    """Show how far transcription has come, on one line per side."""
-    position = f"{report.format_time(done)} / {report.format_time(total)}"
-    print(f"\r  {speaker}: {position}", end="\n" if done >= total else "", flush=True)
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Describe every command and its options."""
     parser = argparse.ArgumentParser(
@@ -231,13 +257,19 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument(
         "--mic", type=int, metavar="N", help="microphone number from 'devices'"
     )
-    command.add_argument(
+    theirs = command.add_mutually_exclusive_group()
+    theirs.add_argument(
+        "--app", metavar="NAME", help="record only this app, such as Cliq (see 'apps')"
+    )
+    theirs.add_argument(
         "--speaker", type=int, metavar="N", help="speaker number from 'devices'"
     )
     command.add_argument("--seconds", type=float, help="stop automatically after this long")
     command = add("process", process, "Redo the transcript and summary of a recording")
     command.add_argument("call", nargs="?", help="folder name in calls (default: the latest)")
     add("devices", devices, "List microphones and speakers")
+    add("apps", show_apps, "List apps that can be recorded on their own")
+    add("check-model", check_model, "Test the language model with a made-up call")
     add("settings", show_settings, "Check your settings and show the active values")
     add("start", start, "Start the services early (optional)")
     add("stop", stop, "Stop the speech container, freeing GPU and memory")

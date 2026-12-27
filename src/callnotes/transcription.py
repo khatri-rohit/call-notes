@@ -16,6 +16,17 @@ CUT_SEARCH_SECONDS = 30
 PAUSE_SECONDS = 0.8
 LONG_LINE = 200  # break at the next sentence end after this many characters
 MAX_LINE = 400  # break here even without a sentence end
+# Whisper learned from subtitles, and can write these when it hears no speech.
+SUBTITLE_PHRASES = (
+    "like and subscribe",
+    "please subscribe",
+    "subtitles by",
+    "thank you",
+    "thank you for watching",
+    "thanks for watching",
+    "you",
+)
+NO_SPEECH_LIMIT = 0.1  # real speech scores close to 0, on a scale up to 1
 SENTENCE_ENDS = (".", "?", "!", "\u0964")  # the last one ends sentences in Hindi
 
 # Called with (side, seconds done, seconds in total).
@@ -28,6 +39,14 @@ class Word(TypedDict):
     word: str
     start: float
     end: float
+
+
+class Segment(TypedDict):
+    """A phrase as Whisper returns it, with how likely it is that nobody spoke."""
+
+    text: str
+    no_speech_prob: float
+    words: list[Word]
 
 
 def transcribe_call(settings: Settings, call: Call, on_progress: Progress) -> list[Utterance]:
@@ -50,7 +69,7 @@ def _transcribe_side(
         on_progress(speaker, offset, total)
         if wav.is_silent(chunk):
             continue
-        for start, text in group_words(_request_words(settings, chunk)):
+        for start, text in group_words(request_words(settings, chunk)):
             yield Utterance(offset + start, speaker, text)
     on_progress(speaker, total, total)
 
@@ -75,13 +94,13 @@ def split_audio(samples: wav.Samples) -> Iterator[tuple[int, wav.Samples]]:
     yield start, samples[start:]
 
 
-def _request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
+def request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
     """Send one chunk to Whisper and return its words with their times."""
     form = {
         "model": settings.speech_model,
         "response_format": "verbose_json",
         "vad_filter": "true",  # skip parts without speech
-        "timestamp_granularities[]": "word",
+        "timestamp_granularities[]": ["word", "segment"],
     }
     if settings.language:
         form["language"] = settings.language
@@ -90,12 +109,22 @@ def _request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
     response = requests.post(
         f"{settings.speech_url}/v1/audio/transcriptions",
         data=form,
-        files={"file": ("audio.wav", wav.encode(chunk), "audio/wav")},
+        files={"file": ("audio.wav", wav.encode(wav.raise_volume(chunk)), "audio/wav")},
         timeout=1800,
     )
     response.raise_for_status()
-    words: list[Word] = response.json()["words"] or []
-    return words
+    segments: list[Segment] = response.json()["segments"] or []
+    return [word for s in segments if not is_invented(s) for word in s["words"]]
+
+
+def is_invented(segment: Segment) -> bool:
+    """Whether this is a stock phrase that Whisper wrote although nobody spoke.
+
+    Both signs are needed: people do say "thank you", and noise can score high.
+    """
+    text = segment["text"].lower().strip(" .,!?")
+    is_stock_phrase = text in SUBTITLE_PHRASES or text.startswith("subtitles by ")
+    return is_stock_phrase and segment["no_speech_prob"] >= NO_SPEECH_LIMIT
 
 
 def group_words(words: Iterable[Word]) -> Iterator[tuple[float, str]]:
