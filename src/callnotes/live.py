@@ -22,7 +22,7 @@ from callnotes.config import Settings
 from callnotes.models import CallNotesError, Notes, Page, PageId, Speaker, Utterance
 from callnotes.storage import Call
 from callnotes.store import Store, call_info
-from callnotes.transcription import transcribe_piece
+from callnotes.transcription import SUBTITLE_PHRASES, transcribe_piece
 from callnotes.update import EARLIER_LINES, PART_LINES, update
 
 WINDOW = wav.SAMPLE_RATE // 10  # loudness is measured in steps of 0.1 seconds
@@ -43,6 +43,7 @@ QUIETEST_SHARE = 0.1
 POLL_SECONDS = 0.2
 LATE_SECONDS = 1.0  # Windows sends nothing while an app is quiet, which is a pause too
 PIECE_TIMEOUT = 30.0
+HEARING_SECONDS = 1.0  # how much more must be said before the caption is made again
 PIECE_ATTEMPTS = 3
 RETRY_SECONDS = 5.0
 NOTES_AFTER_LINES = 3
@@ -54,6 +55,14 @@ class NewLine:
     """Something was said."""
 
     line: Utterance
+
+
+@dataclass(frozen=True)
+class Hearing:
+    """Somebody is still speaking. The words can change until the line is complete."""
+
+    speaker: Speaker
+    text: str
 
 
 @dataclass(frozen=True)
@@ -71,7 +80,7 @@ class Trouble:
     message: str
 
 
-Event = NewLine | NewNotes | Trouble | pipeline.Event
+Event = NewLine | Hearing | NewNotes | Trouble | pipeline.Event
 
 
 @dataclass(frozen=True)
@@ -116,6 +125,13 @@ class Cutter:
                 pieces.append(piece)
         self._rest = sound[whole:]
         return pieces
+
+    def unfinished(self) -> Piece | None:
+        """Return what was said since the last pause, or None while nobody speaks."""
+        if not self.is_speaking or not self._windows:
+            return None
+        samples = np.concatenate(self._windows)
+        return Piece(self._position - len(samples), samples)
 
     def end_piece(self) -> Piece | None:
         """End the current piece now. None means that it was no speech."""
@@ -185,6 +201,13 @@ class Follower:
             pieces.append(piece)
         return [piece for piece in pieces if self._is_loud_enough(piece)]
 
+    def unfinished(self) -> Piece | None:
+        """Return the piece that is being spoken now, if it is long and loud enough."""
+        piece = self._cutter.unfinished()
+        if piece is None or len(piece.samples) < HEARING_SECONDS * wav.SAMPLE_RATE:
+            return None
+        return piece if self._is_loud_enough(piece) else None
+
     def _is_loud_enough(self, piece: Piece) -> bool:
         """Whether this can be the speaker, and not only the noise of the room."""
         loudness = wav.loudness(piece.samples)
@@ -214,6 +237,7 @@ class Live:
         self._clock = clock
         self._on_event = on_event
         self._followers = {speaker: Follower(call.audio(speaker)) for speaker in Speaker}
+        self._captioned = dict.fromkeys(Speaker, 0)  # up to which sample
         self._ended = threading.Event()
         self._lock = threading.Lock()  # for everything below, and for saving
         self._lines: list[Utterance] = []
@@ -265,7 +289,9 @@ class Live:
                 for speaker, follower in self._followers.items():
                     pieces += [(speaker, piece) for piece in follower.read(self._clock())]
                 if not pieces:
-                    self._ended.wait(POLL_SECONDS)
+                    # Complete lines come first, so captions can never delay them.
+                    if not self._caption():
+                        self._ended.wait(POLL_SECONDS)
                     continue
                 speaker, piece = pieces[0]
                 self._add_lines(
@@ -289,6 +315,27 @@ class Live:
                     attempts = 0
                 self._report(Trouble("Lines are delayed. The recording goes on."))
                 self._ended.wait(RETRY_SECONDS)
+
+    def _caption(self) -> bool:
+        """Show the words of whoever is speaking now. Returns whether there was anything new."""
+        for speaker, follower in self._followers.items():
+            piece = follower.unfinished()
+            if piece is None:
+                continue
+            end = piece.start + len(piece.samples)
+            if end - self._captioned[speaker] < HEARING_SECONDS * wav.SAMPLE_RATE:
+                continue
+            self._captioned[speaker] = end
+            start = piece.start / wav.SAMPLE_RATE
+            lines = transcribe_piece(
+                self._settings, speaker, start, piece.samples, PIECE_TIMEOUT
+            )
+            text = " ".join(line.text for line in lines)
+            # The start of a word can sound like noise. The complete line follows anyway.
+            if text and text.lower().strip(" .,!?") not in SUBTITLE_PHRASES:
+                self._report(Hearing(speaker, text))
+            return True
+        return False
 
     def _start_speech(self) -> None:
         """Start Whisper and load its model, which takes a while, before anyone speaks."""

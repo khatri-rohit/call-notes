@@ -135,6 +135,7 @@ def test_every_event_and_kind_is_known_to_the_window(
     page = Store(settings).load(NAME)
     for event in (
         live.NewLine(LINES[0]),
+        live.Hearing(ME, "I will"),
         live.NewNotes((), page),
         live.Trouble("x"),
         audio.Silent(ME),
@@ -144,7 +145,7 @@ def test_every_event_and_kind_is_known_to_the_window(
     ):
         api._on_call_event(event)
     json.dumps(events)
-    assert events[1]["new"] == ["i1", "i2"]
+    assert events[2]["new"] == ["i1", "i2"]
     script = "".join(path.read_text(encoding="utf-8") for path in UI.glob("*.js"))
     source = Path(window.__file__).read_text(encoding="utf-8")
     desktop = Path(window.__file__).with_name("desktop.py").read_text(encoding="utf-8")

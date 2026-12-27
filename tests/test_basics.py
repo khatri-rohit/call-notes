@@ -1,12 +1,13 @@
 """Tests for the logic that can go wrong quietly. No audio devices or services needed."""
 
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from callnotes import apps, wav
-from callnotes.apps import App, match_app
+from callnotes.apps import App, follow_sound, match_app
 from callnotes.audio import missing_samples
 from callnotes.cli import build_parser
 from callnotes.config import load_settings
@@ -238,6 +239,15 @@ def test_recording_follows_the_process_that_makes_sound(
     monkeypatch.setattr(apps, "_sound_sessions", lambda: sounds)
     monkeypatch.setattr(apps, "_with_ancestors", above.__getitem__)
     assert apps.process_to_record(CLIQ) == expected
+
+
+def test_program_inside_an_app_is_not_recorded_instead(monkeypatch: pytest.MonkeyPatch) -> None:
+    """call-notes was started in Cursor's terminal and recorded itself for a whole call."""
+    voice, terminal, other = (40, 10, 1), (os.getpid(), 21, 20, 10, 1), (30, 25, 10, 1)
+    assert follow_sound(10, [terminal, voice]) == 10
+    assert follow_sound(10, [other, voice]) == 10  # its own voice wins over deeper sound
+    assert follow_sound(10, [terminal]) == 10  # never this program, even if alone
+    assert follow_sound(10, [other]) == 25  # deeper sound still counts when it is all there is
 
 
 def test_restarted_app_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:

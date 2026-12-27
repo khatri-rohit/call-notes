@@ -367,6 +367,8 @@ class Api:
                         },
                     }
                 )
+            case live.Hearing(speaker, text):
+                self._emit({"type": "hearing", "speaker": speaker, "text": text})
             case live.NewNotes(before, page):
                 known = {note.id: note.content for note in before}
                 new = [n.id for n in page.notes if known.get(n.id) != n.content]

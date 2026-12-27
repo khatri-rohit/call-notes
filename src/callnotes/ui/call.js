@@ -116,13 +116,25 @@ async function endCall() {
 const isAtEnd = () => main.scrollHeight - main.scrollTop - main.clientHeight < 160;
 const toEnd = () => main.scrollTo({top: 1e6, behavior: calm.matches ? 'instant' : 'smooth'});
 
+/* The caption shows what is said now, and goes away by itself. */
+const CAPTION_SECONDS = 6;
+let captionTimer;
+function hear({speaker, text}) {
+  s.caption = {speaker, text};
+  s.stage = '';
+  clearTimeout(captionTimer);
+  captionTimer = setTimeout(() => { s.caption = null; drawCaption(); }, CAPTION_SECONDS * 1000);
+  drawCaption();
+}
 function hearLine(line) {
-  s.caption = line;
+  hear(line);
   if (!isLive()) return;
+  /* New notes bring all lines along, so this one can be there already. */
+  const isKnown = s.page.lines.some(l => l.start === line.start && l.speaker === line.speaker && l.text === line.text);
+  if (isKnown) return;
   s.page.lines.push(line);
   s.page.lines.sort((a, b) => a.start - b.start);
   if (s.talk) { const end = isAtEnd(); body(); if (end) toEnd(); }
-  drawCaption();
 }
 function hearNotes(event) {
   const end = isAtEnd(), y = main.scrollTop;
@@ -156,27 +168,21 @@ function hearSwitch(text) {
   loadStart();
 }
 
-/* The last line, word by word, or what is wrong. */
-let captionRun = 0;
+/* One place decides what the line says: the words of this moment, else a problem, else that
+   it listens. So drawing it again, after switching the view, never changes it. */
+function captionNow() {
+  if (s.caption) return {text: `${cap(name(s.caption.speaker))}: ${s.caption.text}`, isProblem: false};
+  if (s.trouble) return {text: s.trouble, isProblem: true};
+  return {text: s.stage || 'Listening', isProblem: false};
+}
 function drawCaption() {
   const c = $('.cap');
   if (!c) return;
-  const run = ++captionRun;
-  c.style.visibility = s.talk && !s.trouble ? 'hidden' : '';
-  c.innerHTML = '<span></span>';
-  const e = c.firstChild;
-  if (s.trouble) { c.classList.add('fit'); e.className = 'bad'; e.textContent = s.trouble; return; }
-  if (!s.caption) { c.classList.add('fit'); e.textContent = s.stage || 'Listening'; return; }
-  const words = s.caption.text.split(' '), who = name(s.caption.speaker);
-  let k = calm.matches || document.hidden ? words.length : 0;
-  const step = () => {
-    if (run !== captionRun || !e.isConnected) return;
-    k = Math.min(words.length, k + 1);
-    e.textContent = `${cap(who)}: ${words.slice(0, k).join(' ')}`;
-    c.classList.toggle('fit', e.offsetWidth < c.clientWidth);
-    if (k < words.length) setTimeout(step, 90);
-  };
-  step();
+  const {text, isProblem} = captionNow(), e = document.createElement('span');
+  e.className = isProblem ? 'bad' : '';
+  e.textContent = text;
+  c.replaceChildren(e);
+  c.classList.toggle('fit', isProblem || e.offsetWidth < c.clientWidth);  // else the end shows
 }
 function drawLiveLine() {
   bar.innerHTML = `<div class="wrap"><button id="using" aria-expanded="false" aria-label="Recording ${esc(s.call.app)}. Change"><span class="rec">${mmss(elapsed())}</span><u>${esc(s.call.app)}</u></button><div class="cap fit" aria-live="off"></div><button id="end">End call</button></div>`;

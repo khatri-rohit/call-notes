@@ -20,7 +20,8 @@ const s = {
   changed: null,   // {id, old}: the block that a request just changed
   busy: '',        // the request that the model works on
   hearing: false,
-  trouble: '', caption: null,
+  trouble: '',     // what is wrong with the recording
+  caption: null,   // {speaker, text} of what is said now, for a few seconds
 };
 
 /* Ask Python. A problem is shown, and the answer is then null. */
@@ -82,10 +83,11 @@ function receive(event) {
   const isOpen = s.page && event.page && s.page.id === event.page.id;
   switch (event.type) {
     case 'line': return hearLine(event.line);
+    case 'hearing': return hear(event);
     case 'notes': if (s.call) { s.livePage = event.page; if (isLive()) hearNotes(event); } return;
     case 'trouble': return showTrouble(event);
     case 'switched': return hearSwitch(event.text);
-    case 'stage': if (s.call && !s.caption) { s.stage = event.text; drawCaption(); } return;
+    case 'stage': if (s.call) { s.stage = event.text; drawCaption(); } return;
     case 'progress': if (s.page?.id === event.id) { s.page.progress = event.text; drawState(); } return;
     case 'improved':
       if (event.problem) toast(event.problem, 9000);

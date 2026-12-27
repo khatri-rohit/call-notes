@@ -175,6 +175,32 @@ def test_failures_only_delay_lines_and_notes(
     assert not call.history.exists()  # nobody wants to undo each change of a live call
 
 
+def test_caption_shows_words_before_the_pause(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Somebody can speak for 15 seconds without a pause, which is too long to wait."""
+    call = new_call(settings)
+    call.folder.mkdir(parents=True)
+    sounds = {
+        Speaker.ME: sound(4, 0),
+        Speaker.THEM: np.concatenate([sound(1, 0), sound(3, 3000)]),
+    }
+    for speaker, samples in sounds.items():
+        with wav.open_writer(call.audio(speaker)) as writer:
+            writer.writeframes(samples.tobytes())
+
+    def transcribe(_: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any) -> Any:
+        """Write what the warm-up piece does not have."""
+        return [Utterance(offset, speaker, "so far")] if piece.any() else []
+
+    monkeypatch.setattr(live, "transcribe_piece", transcribe)
+    events: list[live.Event] = []
+    with Live(settings, call, "", lambda: 4.0, events.append):
+        wait_for(lambda: bool(events))
+        time.sleep(0.1)
+    assert events == [live.Hearing(Speaker.THEM, "so far")]  # once, since nothing was added
+
+
 def test_nothing_is_saved_after_the_call(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

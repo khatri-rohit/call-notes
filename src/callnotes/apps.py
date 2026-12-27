@@ -2,7 +2,7 @@
 
 import ctypes
 import os
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -24,15 +24,18 @@ _SESSION_ACTIVE = 1
 # Found among open apps when nothing was chosen yet.
 CALL_APPS = (
     "cliq",
-    "ms-teams",
-    "teams",
-    "zoom",
-    "slack",
     "discord",
-    "webex",
+    "ms-teams",
     "skype",
+    "slack",
+    "teams",
+    "webex",
     "whatsapp",
+    "whatsapp.root",
+    "zoom",
 )
+# Some apps, such as WhatsApp and Teams, are web pages and leave their sound to this program.
+_WEB_VIEW = "msedgewebview2"
 
 
 @dataclass(frozen=True)
@@ -64,17 +67,27 @@ def apps_using_microphone() -> set[str]:
     """Names of the programs that listen to a microphone right now, which means a call."""
     names = _process_names()
     sessions = _sound_sessions(EDataFlow.eCapture)
-    return {names[pid] for pid, is_active in sessions.items() if is_active and pid in names}
+    using = (pid for pid, is_active in sessions.items() if is_active)
+    # The first one that is not a web view is the app that shows it.
+    owners = (
+        next(
+            (names[p] for p in _with_ancestors(pid) if names.get(p, _WEB_VIEW) != _WEB_VIEW), ""
+        )
+        for pid in using
+    )
+    return {name for name in owners if name}
 
 
 def list_apps() -> list[App]:
     """List apps that have a window or use sound, with those playing sound first."""
     sounds = _sound_sessions()
+    ours = _with_ancestors(os.getpid())  # recording this program itself makes no sense
+    ours = tuple(pid for pid in ours if _has_name(pid, _own_name()))
     return sorted(
         (
             app
             for app in _running_apps(sounds, sounds.keys() | _processes_with_windows())
-            if app.name.lower() not in _NOT_APPS
+            if app.name.lower() not in _NOT_APPS and app.process_id not in ours
         ),
         key=lambda app: (not app.is_playing, not app.has_sound, app.name.lower()),
     )
@@ -102,12 +115,24 @@ def process_to_record(app: App) -> int | None:
     first = app.process_id if _has_name(app.process_id, app.name) else _find_again(app.name)
     if first is None:
         return None
-    sounds = _sound_sessions()
-    for process_id in sorted(sounds, key=lambda pid: (not sounds[pid], pid)):
-        above = _with_ancestors(process_id)
-        if first in above:
-            return above[1] if above.index(first) > 1 else first
-    return first
+    playing = (pid for pid, is_playing in sorted(_sound_sessions().items()) if is_playing)
+    return follow_sound(first, [_with_ancestors(pid) for pid in playing])
+
+
+def follow_sound(first: int, playing: Sequence[tuple[int, ...]]) -> int:
+    """Choose the process that includes an app's sound. Each playing process comes with those
+    above it.
+
+    Whatever the app itself plays wins over programs further down, such as one that was
+    started in its terminal. This program can be one of those, and must never record itself.
+    """
+    deeper = [
+        above
+        for above in playing
+        if first in above and above.index(first) > 1 and os.getpid() not in above
+    ]
+    is_included = any(first in above[:2] for above in playing)
+    return first if is_included or not deeper else deeper[0][1]
 
 
 def match_app(apps: list[App], wanted: str) -> App:
@@ -139,6 +164,11 @@ def match_app(apps: list[App], wanted: str) -> App:
         f"{names[0]} is running {len(found)} times. Use one of these numbers instead of "
         f"its name: {numbers}. {APPS_HELP}"
     )
+
+
+def _own_name() -> str:
+    """The program name of this process, usually python or pythonw."""
+    return str(psutil.Process().name()).removesuffix(".exe")
 
 
 def _program_name(file_name: str) -> str:
@@ -226,6 +256,11 @@ def first_process(process: psutil.Process) -> psutil.Process:
     """Climb to the process that started an app. Apps like Cliq run many copies of one
     program, and sound often comes from one of the later ones."""
     name = process.name()
+    if _program_name(name) == _WEB_VIEW:
+        owner = next(
+            (p for p in process.parents() if _program_name(p.name()) != _WEB_VIEW), None
+        )
+        return first_process(owner) if owner else process
     same = [parent for parent in process.parents() if parent.name() == name]
     return same[-1] if same else process
 

@@ -303,6 +303,8 @@ def _print_live(event: session.Event) -> None:
     match event:
         case live.NewLine(line):
             print(report.format_transcript([line]), end="")
+        case live.Hearing():
+            pass  # the complete line follows, and printed text cannot change
         case live.NewNotes(before, page):
             for change in report.format_changes(before, page.notes, page.them):
                 print(f"        >> {change}")
