@@ -151,9 +151,7 @@ def show_apps(_args: argparse.Namespace, _settings: Settings) -> None:
     """List the apps that can be recorded on their own."""
     print("Apps (--app NAME, or --app NUMBER when a name appears twice)")
     for app in apps.list_apps():
-        state = (
-            "playing sound" if app.is_playing else "uses sound" if app.has_sound else ""
-        )
+        state = "playing sound" if app.is_playing else "uses sound" if app.has_sound else ""
         print(f"  {app.process_id:6}  {app.name:28} {state}".rstrip())
     print("An app without a window may be missing here, but its name still works.")
 
@@ -168,9 +166,7 @@ def check_model(_args: argparse.Namespace, settings: Settings) -> None:
         for question, passed in answers.items():
             print(f"  {'ok    ' if passed else 'FAILED'}  {question}")
     if not all(passed for answers in results.values() for passed in answers.values()):
-        raise CallNotesError(
-            "This model makes mistakes that would end up in your notes."
-        )
+        raise CallNotesError("This model makes mistakes that would end up in your notes.")
     print("This model is good enough for call notes.")
 
 
@@ -187,9 +183,7 @@ def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
         print(f"{field.name.upper():20} {value}")
     print("\nAll settings are valid.")
     if settings.uses_cloud_summary:
-        print(
-            "The transcript text leaves this PC for the summary. The audio never does."
-        )
+        print("The transcript text leaves this PC for the summary. The audio never does.")
     else:
         print("Nothing leaves this PC.")
 
@@ -263,9 +257,7 @@ def _write_notes(settings: Settings, call: Call, app: str = "") -> None:
             f"  uv run callnotes process {call.name}"
         ) from e
     if page is None:
-        print(
-            "No speech was found in this recording, so there is nothing to summarize."
-        )
+        print("No speech was found in this recording, so there is nothing to summarize.")
         return
     print(f"\n{report.format_notes(page)}\nSaved: {call.web_page}")
     if not settings.keep_audio:
@@ -332,12 +324,9 @@ def _show_meters(
                 print("\r" + " " * STATUS_WIDTH, end="\r")
                 _print_live(events.get())
             meters = "   ".join(
-                f"{side.lower()} [{_meter(track.level)}]"
-                for side, track in call.tracks.items()
+                f"{side.lower()} [{_meter(track.level)}]" for side, track in call.tracks.items()
             )
-            print(
-                f"\r  REC {report.format_time(elapsed)}   {meters} ", end="", flush=True
-            )
+            print(f"\r  REC {report.format_time(elapsed)}   {meters} ", end="", flush=True)
             for track in call.tracks.values():
                 if track.error:
                     print(f"\nRecording problem on {track.source.name}: {track.error}")
@@ -390,13 +379,9 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument(
         "--live", action="store_true", help="show lines and notes during the call"
     )
-    command.add_argument(
-        "--seconds", type=float, help="stop automatically after this long"
-    )
+    command.add_argument("--seconds", type=float, help="stop automatically after this long")
     command = add("process", process, "Redo the transcript and summary of a recording")
-    command.add_argument(
-        "call", nargs="?", help="folder name in calls (default: the latest)"
-    )
+    command.add_argument("call", nargs="?", help="folder name in calls (default: the latest)")
     command = add("list", list_pages, "List your notes, newest first")
     command.add_argument("words", nargs="*", help="only notes that contain these words")
     command = add("show", show, "Show the notes of a call")

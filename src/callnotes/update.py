@@ -90,6 +90,10 @@ SCHEMA = {
 }
 
 
+class BadReply(CallNotesError):
+    """The model did not reply in the form it was asked for."""
+
+
 @dataclass(frozen=True)
 class Update:
     """The notes after an update, and a title for these lines."""
@@ -112,13 +116,14 @@ def update(
     """Ask the model what the new lines change, check its reply, and apply it.
 
     When so much was agreed that the reply does not fit, the lines are sent in two halves.
+    So are lines that got a reply in the wrong form, because the same question can give the
+    same reply again.
     """
     request = build_request(notes, earlier, new)
     try:
-        reply = llm.ask(
-            settings, build_prompt(settings), request, SCHEMA, timeout=timeout
-        )
-    except llm.ReplyTooLong:
+        reply = llm.ask(settings, build_prompt(settings), request, SCHEMA, timeout=timeout)
+        return apply_reply(notes, [*earlier, *new], reply)
+    except (llm.ReplyTooLong, BadReply):
         if len(new) < 2:
             raise
         half = len(new) // 2
@@ -126,12 +131,9 @@ def update(
         nearby = [*earlier, *new[:half]][-EARLIER_LINES:]
         second = update(settings, first.notes, nearby, new[half:], timeout=timeout)
         return Update(second.title or first.title, second.notes)
-    return apply_reply(notes, [*earlier, *new], reply)
 
 
-def update_all(
-    settings: Settings, notes: Notes, lines: Lines, on_part: PartProgress
-) -> Update:
+def update_all(settings: Settings, notes: Notes, lines: Lines, on_part: PartProgress) -> Update:
     """Go through a whole call. A long one is sent in parts, one after another."""
     title = ""
     parts = list(split_lines(lines))
@@ -165,9 +167,7 @@ def build_prompt(settings: Settings) -> str:
         "was spoken. Never translate a quote."
     ]
     if name := settings.your_name:
-        rules.append(
-            f'- The reader is called {name}, so a task for {name} is owned by "Me".'
-        )
+        rules.append(f'- The reader is called {name}, so a task for {name} is owned by "Me".')
     if terms := settings.vocabulary:
         rules.append(
             f"- Speech recognition mishears these: {terms}. Where a similar word clearly means "
@@ -179,8 +179,7 @@ def build_prompt(settings: Settings) -> str:
 def build_request(notes: Notes, earlier: Lines, new: Lines) -> str:
     """Write the notes and lines as the model gets them. The first line has number 1."""
     numbered = [
-        f"[{n}] {line.speaker}: {line.text}"
-        for n, line in enumerate([*earlier, *new], 1)
+        f"[{n}] {line.speaker}: {line.text}" for n, line in enumerate([*earlier, *new], 1)
     ]
     return json.dumps(
         {
@@ -221,9 +220,7 @@ def apply_reply(notes: Notes, lines: Lines, reply: str) -> Update:
         note = current.get(NoteId(_text(item, "id")))
         if note and isinstance(note.content, Question) and not note.is_mine:
             answered = replace(note.content, is_answered=True)
-            current[note.id] = _with_quote(
-                replace(note, content=answered), _quote(item, lines)
-            )
+            current[note.id] = _with_quote(replace(note, content=answered), _quote(item, lines))
     for item in _items(data, "changed"):
         note = current.get(NoteId(_text(item, "id")))
         if note and not note.is_mine:
@@ -250,12 +247,10 @@ def _parse(reply: str) -> dict[str, Any]:
     try:
         data = llm.extract_json(reply)
     except ValueError as e:
-        raise CallNotesError("The summary model did not reply with valid JSON.") from e
+        raise BadReply("The summary model did not reply with valid JSON.") from e
     lists = [data[name] for name in ("new", "changed", "answered") if name in data]
     if not lists or not all(isinstance(value, list) for value in lists):
-        raise CallNotesError(
-            "The summary model did not reply in the form it was asked for."
-        )
+        raise BadReply("The summary model did not reply in the form it was asked for.")
     return dict(data)
 
 

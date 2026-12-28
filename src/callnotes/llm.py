@@ -74,9 +74,7 @@ def _ask_ollama(
     return _finished_reply(body["message"]["content"], body.get("done_reason"))
 
 
-def _ask_openai(
-    settings: Settings, messages: list[dict[str, str]], timeout: float
-) -> str:
+def _ask_openai(settings: Settings, messages: list[dict[str, str]], timeout: float) -> str:
     """Use the OpenAI-compatible API. Only the fields that every provider accepts
     are sent."""
     body = _post(
@@ -89,9 +87,7 @@ def _ask_openai(
     return _finished_reply(choice["message"]["content"], choice.get("finish_reason"))
 
 
-def _post(
-    settings: Settings, path: str, payload: dict[str, Any], timeout: float
-) -> Any:
+def _post(settings: Settings, path: str, payload: dict[str, Any], timeout: float) -> Any:
     """Send a request to the provider, turning its error message into ours."""
     response = requests.post(
         settings.summary_url + path,

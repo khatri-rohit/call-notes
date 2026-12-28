@@ -42,9 +42,7 @@ class Kind(Enum):
     """What a folder holds, which decides how it can be opened."""
 
     PAGE = auto()  # a page, also when it still has to be read from note.json
-    TEXT = (
-        auto()
-    )  # an older call with only text files, which can be read but not changed
+    TEXT = auto()  # an older call with only text files, which can be read but not changed
     UNFINISHED = auto()  # a recording without notes
     DAMAGED = auto()  # a page that cannot be read
 
@@ -146,9 +144,7 @@ class Store:
             raise CallNotesError(f"No page is called '{name}' or contains it.")
         if len(matches) > 1:
             names = "\n".join(f"  {info.id}" for info in matches)
-            raise CallNotesError(
-                f"Several pages contain '{name}'. Choose one:\n{names}"
-            )
+            raise CallNotesError(f"Several pages contain '{name}'. Choose one:\n{names}")
         return matches[0]
 
     def has_page(self, page: PageId) -> bool:
@@ -160,9 +156,7 @@ class Store:
         folder = self.folder(page)
         path = _current(folder)
         if path is None:
-            raise CallNotesError(
-                f"{page} has no page yet. Make one with 'process {page}'."
-            )
+            raise CallNotesError(f"{page} has no page yet. Make one with 'process {page}'.")
         return _read_page(folder, path)
 
     def load_text(self, page: PageId) -> str:
@@ -184,9 +178,7 @@ class Store:
         current = _current(folder)
         saved = _read_page(folder, current).revision if current else 0
         if page.revision != saved:
-            raise CallNotesError(
-                f"{page.id} was changed somewhere else. Open it again."
-            )
+            raise CallNotesError(f"{page.id} was changed somewhere else. Open it again.")
         folder.folder.mkdir(parents=True, exist_ok=True)
         if current and keep_history:
             folder.history.mkdir(exist_ok=True)
@@ -199,13 +191,15 @@ class Store:
         folder.note.unlink(missing_ok=True)  # it is in history now
         return page
 
-    def change(self, page: PageId, edit: Callable[[Page], Page]) -> Page:
+    def change(
+        self, page: PageId, edit: Callable[[Page], Page], *, keep_history: bool = True
+    ) -> Page:
         """Load a page, change it and save it, with nothing of this app in between. A page
         that stays the same is not saved again."""
         with _PAGE_LOCK:
             old = self.load(page)
             new = edit(old)
-            return old if new == old else self.save(new)
+            return old if new == old else self.save(new, keep_history=keep_history)
 
     def can_undo(self, page: PageId) -> bool:
         """Whether there is an earlier version."""
@@ -220,9 +214,7 @@ class Store:
             earlier = _history(folder)
             if not earlier:
                 raise CallNotesError("There is nothing to undo.")
-            restored = replace(
-                _read_page(folder, earlier[-1]), revision=now.revision + 1
-            )
+            restored = replace(_read_page(folder, earlier[-1]), revision=now.revision + 1)
             _write_json(folder.page_data, page_to_data(restored))
             folder.note.unlink(missing_ok=True)
             earlier[-1].unlink()
@@ -264,9 +256,7 @@ class Store:
         with _TRANSCRIPT_LOCK:
             self._write_transcript(page, lines, self.load_changes(page))
 
-    def _write_transcript(
-        self, page: PageId, lines: Lines, changes: Sequence[Change]
-    ) -> None:
+    def _write_transcript(self, page: PageId, lines: Lines, changes: Sequence[Change]) -> None:
         """Write everything about a conversation."""
         data: dict[str, Any] = {"version": TRANSCRIPT_VERSION}
         data["lines"] = [asdict(line) for line in lines]
@@ -319,11 +309,7 @@ def _texts(folder: Call, info: PageInfo) -> list[str]:
     elif folder.notes.exists():
         parts.append(folder.notes.read_text(encoding="utf-8", errors="replace"))
     parts += [line.text for line in _lines(folder)]
-    if (
-        not info.page
-        and folder.transcript.exists()
-        and not folder.transcript_data.exists()
-    ):
+    if not info.page and folder.transcript.exists() and not folder.transcript_data.exists():
         parts.append(folder.transcript.read_text(encoding="utf-8", errors="replace"))
     return parts
 
@@ -350,9 +336,7 @@ def _hits(folder: Call, info: PageInfo, words: list[str]) -> list[Found]:
             if all(word in note.content.text.casefold() for word in words):
                 at = note.quotes[0].at if note.quotes else None
                 found.append(Found(info.id, note.content.text, at))
-        if info.page.title and all(
-            word in info.page.title.casefold() for word in words
-        ):
+        if info.page.title and all(word in info.page.title.casefold() for word in words):
             found.append(Found(info.id, info.page.title, None))
     if not found:
         heading = info.page.title if info.page and info.page.title else info.id
@@ -362,9 +346,7 @@ def _hits(folder: Call, info: PageInfo, words: list[str]) -> list[Found]:
 
 def _current(folder: Call) -> Path | None:
     """Return the file with the current page, in the new or the old format."""
-    return next(
-        (path for path in (folder.page_data, folder.note) if path.exists()), None
-    )
+    return next((path for path in (folder.page_data, folder.note) if path.exists()), None)
 
 
 def _history(folder: Call) -> list[Path]:

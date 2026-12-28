@@ -81,9 +81,7 @@ def unheard(page: Page, lines: Lines) -> str:
     count = dict.fromkeys(Speaker, 0)
     for line in lines:
         count[line.speaker] += len(line.text.split())
-    amount = {
-        side: "Almost nothing" if words else "Nothing" for side, words in count.items()
-    }
+    amount = {side: "Almost nothing" if words else "Nothing" for side, words in count.items()}
     sentences = []
     if count[Speaker.THEM] < FEW_WORDS:
         name = page.call.app or "the other side"
@@ -159,9 +157,7 @@ def start_view(
 ) -> Data:
     """Describe the sentence on the start page, and the one thing to know about it."""
     open_app = next((a for a in running if a.name == app.name), None)
-    names = dict.fromkeys(
-        [*([app.name] if app.name else []), *(a.name for a in running)]
-    )
+    names = dict.fromkeys([*([app.name] if app.name else []), *(a.name for a in running)])
     if is_muted:
         hint, is_problem = "Your microphone is muted in Windows.", True
     elif app.name and not open_app:
@@ -170,7 +166,9 @@ def start_view(
     elif open_app and open_app.is_browser:
         hint, is_problem = "The sound of every open tab is recorded.", True
     elif not app.name:
-        hint = "Everything on that speaker is recorded. Choose the one you hear the call through."
+        hint = (
+            "Everything on that speaker is recorded. Choose the one you hear the call through."
+        )
         is_problem = False
     else:
         hint, is_problem = app.reason.value, False
@@ -215,9 +213,7 @@ def day(name: str, today: date) -> str:
 def day_and_time(name: str) -> str:
     """Say exactly when a page was made, or return its name."""
     made = _made(name)
-    return (
-        f"{made:%A}, {made.day} {made:%B} {made.year}, {made:%H:%M}" if made else name
-    )
+    return f"{made:%A}, {made.day} {made:%B} {made.year}, {made:%H:%M}" if made else name
 
 
 def _made(name: str) -> datetime | None:

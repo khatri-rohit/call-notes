@@ -81,17 +81,24 @@ class Idle:
         other threads."""
         return InCall(self._settings, picked, on_event, with_notes=with_notes)
 
-    def ask(self, page: PageId, request: str, target: BlockId | None) -> Page:
-        """Carry out a request on a page, and save it."""
+    def ask(
+        self,
+        page: PageId,
+        request: str,
+        target: BlockId | None,
+        is_wanted: Callable[[], bool] = lambda: True,
+    ) -> Page | None:
+        """Carry out a request on a page, and save it. None means that it was no longer
+        wanted when the answer came, so nothing was changed."""
         if not self._settings.uses_notes:
             raise CallNotesError("No notes model is chosen. Open Settings to pick one.")
         store = Store(self._settings)
         before = store.load(page)
         block = ask(self._settings, before, store.load_lines(page), request, target)
+        if not is_wanted():
+            return None
         # The page may have changed while the model was thinking.
-        return store.change(
-            page, lambda now: put_block(now, block, is_new=target is None)
-        )
+        return store.change(page, lambda now: put_block(now, block, is_new=target is None))
 
     def listen(self, microphone: str) -> "Speech":
         """Begin to listen to a spoken request."""
@@ -129,14 +136,10 @@ class InCall:
                 else sources.find_device(system, picked.speaker, speaker=True)
             )
             if not isinstance(me, sources.Microphone):
-                raise CallNotesError(
-                    "No microphone found. Connect one, then start again."
-                )
+                raise CallNotesError("No microphone found. Connect one, then start again.")
             if them is None or isinstance(them, sources.Microphone):
                 raise CallNotesError("No speaker found to record.")
-            self._recorder = audio.Recorder(
-                system, me, them, self.call, self._on_change
-            )
+            self._recorder = audio.Recorder(system, me, them, self.call, self._on_change)
             opened.enter_context(self._recorder)
             if with_notes:
                 self._live = opened.enter_context(self._follow(opened))
@@ -185,9 +188,7 @@ class InCall:
             self._recorder.switch_device(Speaker.ME, picked.microphone)
         if picked.app and picked.app != self.picked.app:
             self._recorder.switch_app(find_app(picked.app))
-        elif not picked.app and (
-            self.picked.app or picked.speaker != self.picked.speaker
-        ):
+        elif not picked.app and (self.picked.app or picked.speaker != self.picked.speaker):
             self._recorder.switch_device(Speaker.THEM, picked.speaker)
         self.picked = picked
 
@@ -235,9 +236,7 @@ class Speech:
             if source is None:
                 raise CallNotesError("No microphone found. You can type instead.")
             self._source = source
-            self._stream = sources.open_stream(
-                system, source, self._parts.append, self._fail
-            )
+            self._stream = sources.open_stream(system, source, self._parts.append, self._fail)
             opened.callback(self._stream.close)
             self._stream.start()
             self._opened = opened.pop_all()

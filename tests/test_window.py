@@ -110,9 +110,7 @@ def test_problem_is_an_answer_and_not_a_crash(api: Api) -> None:
     assert api.call_state() == {"call": None}
 
 
-def test_request_is_impossible_during_a_call(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_request_is_impossible_during_a_call(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """InCall has no way to ask, so nothing that is said in a call can become a command."""
     assert not hasattr(InCall, "ask") and not hasattr(InCall, "listen")
     monkeypatch.setattr(api, "_state", object.__new__(InCall))
@@ -133,6 +131,7 @@ def test_answer_of_a_request_does_not_undo_what_happened_meanwhile(
 
     monkeypatch.setattr(session, "ask", slow)
     page = Idle(settings).ask(NAME, "x", None)
+    assert page is not None
     assert page.title == "Changed" and len(page.blocks) == 1
 
 
@@ -264,9 +263,7 @@ def test_full_pass_keeps_touched_notes_without_repeating_them() -> None:
         (Quote(0.6, ME, "I will send the pricing texts by Tuesday"),),
     )
     other = Note(NoteId("i2"), Point("New"))
-    merged = pipeline._merge(
-        (mine, Note(NoteId("i5"), Point("old"))), (again, other), lines
-    )
+    merged = pipeline._merge((mine, Note(NoteId("i5"), Point("old"))), (again, other), lines)
     assert [(n.id, n.content.text) for n in merged] == [
         ("i1", "Send text"),
         ("i2", "New"),
@@ -282,9 +279,9 @@ def test_silent_side_is_said_plainly() -> None:
     page = Page(NAME, call=CallInfo("Cursor", None, 40))
     few = [Utterance(0, THEM, "Yeah,"), Utterance(2, ME, "Yes, that is a long story.")]
     assert unheard(page, few).startswith("Almost nothing was heard from Cursor.")
-    assert "microphone" in unheard(
+    assert "microphone" in unheard(page, []) and "Nothing was heard from Cursor" in unheard(
         page, []
-    ) and "Nothing was heard from Cursor" in unheard(page, [])
+    )
     both = [*few, Utterance(5, THEM, "This is what we built so far.")]
     assert unheard(page, both) == ""
     # Listening to a talk without saying a word is fine when there are notes.
@@ -298,9 +295,7 @@ def test_app_is_remembered_without_live_notes(
     """Otherwise nobody can tell later which app was silent."""
     given: list[str] = []
 
-    def write(
-        _settings: Settings, _call: Any, _on_event: Any, app: str, **_kw: Any
-    ) -> None:
+    def write(_settings: Settings, _call: Any, _on_event: Any, app: str, **_kw: Any) -> None:
         """Note the app instead of making notes."""
         given.append(app)
 
@@ -361,9 +356,7 @@ def test_full_pass_runs_once_at_a_time(
     started, release = threading.Event(), threading.Event()
     calls: list[str] = []
 
-    def write(
-        _settings: Settings, _call: Any, _on_event: Any, app: str, **_kw: Any
-    ) -> None:
+    def write(_settings: Settings, _call: Any, _on_event: Any, app: str, **_kw: Any) -> None:
         """Wait until the test lets the pass finish."""
         calls.append(app)
         started.set()
@@ -381,9 +374,7 @@ def test_full_pass_runs_once_at_a_time(
     assert emitted[0]["id"] == NAME and not improver.is_running(NAME)
 
 
-def test_full_pass_hides_the_inner_error(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """A path or address in the exception must not reach the window."""
 
     def fail(*_args: Any, **_kw: Any) -> None:
@@ -392,17 +383,11 @@ def test_full_pass_hides_the_inner_error(
 
     monkeypatch.setattr(pipeline, "write_notes", fail)
     sent: list[Data] = []
-    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(
-        NAME, "Cursor"
-    )
-    assert (
-        sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
-    )
+    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
+    assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
 
 
-def test_log_holds_problems_and_nothing_of_the_call(
-    settings: Settings, tmp_path: Path
-) -> None:
+def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path: Path) -> None:
     """Support asks for this file, so it must name the error and never the words spoken."""
     logger = log.start(tmp_path / "logs")
     log.problem(logger, "Looking for a call", OSError("device gone"))
@@ -438,29 +423,29 @@ def test_open_tasks_come_from_the_pages(api: Api) -> None:
     assert api.open_tasks()["mine"] == []
 
 
-def test_stop_ask_drops_the_answer(api: Api, events: list[Data]) -> None:
-    """Stop must work while the model is still thinking."""
-    started = threading.Event()
-    released = threading.Event()
+def test_stopped_request_changes_nothing(
+    api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its answer must neither appear now nor be found on the page later."""
+    from callnotes import session
 
-    def slow(self: Idle, *_args: Any, **_kwargs: Any) -> Page:
+    started, released = threading.Event(), threading.Event()
+
+    def slow(*_args: Any) -> TextBlock:
         """Wait until Stop has run."""
         started.set()
         released.wait(2)
-        return Store(api._settings).load(NAME)
+        return TextBlock(BlockId("b1"), "a table")
 
-    api._state = Idle(api._settings)
-    original = Idle.ask
-    Idle.ask = slow  # type: ignore[method-assign]
-    try:
-        assert api.ask(NAME, "a table") == {}
-        assert started.wait(1)
-        assert api.stop_ask() == {}
-        released.set()
-        time.sleep(0.3)
-        assert not any(event.get("type") == "asked" for event in events)
-    finally:
-        Idle.ask = original  # type: ignore[method-assign]
+    monkeypatch.setattr(session, "ask", slow)
+    before = api._store.load(NAME)
+    assert api.ask(NAME, "a table") == {}
+    assert started.wait(1)
+    assert api.stop_ask() == {}
+    released.set()
+    time.sleep(0.3)
+    assert not any(event.get("type") == "asked" for event in events)
+    assert api._store.load(NAME) == before
 
 
 def test_settings_page_hides_the_key(api: Api) -> None:

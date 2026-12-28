@@ -121,6 +121,8 @@ def write_notes(
     on_event(Stage.TRANSCRIBING)
     lines = transcribe_call(settings, call, progress)
     if not lines:
+        if store.has_page(before.id):  # there is nothing left to do for it
+            store.change(before.id, _finished, keep_history=False)
         return None
     call.transcript.write_text(report.format_transcript(lines), encoding="utf-8")
     store.save_lines(before.id, lines)
@@ -134,27 +136,23 @@ def write_notes(
             lambda number, total: on_event(SummarizingPart(number, total)),
         )
     else:
-        result = Update(
-            before.title, tuple(note for note in before.notes if note.is_mine)
-        )
+        result = Update(before.title, tuple(note for note in before.notes if note.is_mine))
 
     # The page can be used meanwhile, so what was done to it since then is kept as well.
     def finish(now: Page) -> Page:
         """Put the new notes on the page as it is now."""
-        call = replace(before.call, is_final=True) if before.call else None
         return replace(
-            now,
+            _finished(replace(now, call=before.call)),
             # Of a call without notes, the model can only say that there was nothing.
-            title=(
-                now.title if now.title_is_mine else result.title if result.notes else ""
-            ),
-            call=call,
+            title=(now.title if now.title_is_mine else result.title if result.notes else ""),
             notes=_merge(now.notes, result.notes, lines),
             blocks=tuple(block for block in now.blocks if block.id != OLD_SUMMARY),
         )
 
     if store.has_page(before.id):
-        page = store.change(before.id, finish)
+        # The empty page from the start of a call is nothing to go back to.
+        was_used = bool(before.notes or before.blocks)
+        page = store.change(before.id, finish, keep_history=was_used)
     else:
         _keep_old_text(call)
         page = store.save(finish(before))
@@ -162,6 +160,11 @@ def write_notes(
     if not settings.keep_audio:
         storage.delete_audio(call)
     return page
+
+
+def _finished(page: Page) -> Page:
+    """Note that a call had its full pass, so it is not done again after a restart."""
+    return replace(page, call=replace(page.call, is_final=True) if page.call else None)
 
 
 def _page_before(store: Store, call: Call, app: str) -> Page:
@@ -179,11 +182,7 @@ def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
     them. A live note keeps its id when the full pass found the same thing again."""
     mine = [note for note in now if note.is_mine]
     live = [note for note in now if not note.is_mine]
-    said = {
-        (note.content.kind, quote)
-        for note in mine
-        for quote in _new_quotes(note, lines)
-    }
+    said = {(note.content.kind, quote) for note in mine for quote in _new_quotes(note, lines)}
     texts = {note.content.text.casefold() for note in mine}
     merged = [replace(note, quotes=_new_quotes(note, lines)) for note in mine]
     used = [note.id for note in mine]

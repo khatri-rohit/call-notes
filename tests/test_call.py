@@ -119,9 +119,7 @@ def test_starting_twice_keeps_the_one_recording(
     assert len(list((settings.data_dir / storage.CALLS).iterdir())) == 1
 
 
-@pytest.mark.parametrize(
-    "error", [CallNotesError("No sound."), RuntimeError("secret words")]
-)
+@pytest.mark.parametrize("error", [CallNotesError("No sound."), RuntimeError("secret words")])
 def test_a_failed_start_leaves_nothing_behind(
     api: Api,
     settings: Settings,
@@ -146,23 +144,17 @@ def test_a_failed_start_leaves_nothing_behind(
     assert api.is_in_call()
 
 
-def test_a_broken_recording_ends_the_call_with_its_reason(
-    api: Api, events: list[Data]
-) -> None:
+def test_a_broken_recording_ends_the_call_with_its_reason(api: Api, events: list[Data]) -> None:
     """The window leaves the live view and says why."""
     api.start_call()
     state = api._state
     assert isinstance(state, session.InCall)
     state.tracks[Speaker.ME].error = OSError("disk full")
-    wait_for(
-        lambda: any(e["type"] == "call" and "disk full" in e["problem"] for e in events)
-    )
+    wait_for(lambda: any(e["type"] == "call" and "disk full" in e["problem"] for e in events))
     assert not api.is_in_call()
 
 
-def test_log_says_how_much_was_saved(
-    api: Api, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_log_says_how_much_was_saved(api: Api, caplog: pytest.LogCaptureFixture) -> None:
     """An empty recording must show at the first look."""
     with caplog.at_level(logging.INFO, "callnotes"):
         api.start_call()
@@ -187,9 +179,7 @@ def test_command_line_records_a_whole_call(
         cli.record(args, settings)
     calls = list((settings.data_dir / storage.CALLS).iterdir())
     assert len(calls) == 2
-    assert all(
-        seconds(settings, call.name, side) > 0.5 for call in calls for side in Speaker
-    )
+    assert all(seconds(settings, call.name, side) > 0.5 for call in calls for side in Speaker)
 
 
 def test_empty_recording_says_so(settings: Settings, devices: Devices) -> None:

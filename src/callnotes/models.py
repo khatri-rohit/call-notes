@@ -98,12 +98,8 @@ class Note:
 
     id: NoteId
     content: Content
-    quotes: tuple[
-        Quote, ...
-    ] = ()  # two when a plan changed, none when nothing was found
-    is_mine: bool = (
-        False  # you edited, ticked or added it, so the model may not touch it
-    )
+    quotes: tuple[Quote, ...] = ()  # two when a plan changed, none when nothing was found
+    is_mine: bool = False  # you edited, ticked or added it, so the model may not touch it
 
 
 @dataclass(frozen=True)
@@ -296,8 +292,7 @@ def requote(quote: Quote, lines: Lines) -> Quote | None:
     near = [
         line
         for line in lines
-        if line.speaker is quote.speaker
-        and -REQUOTE_SECONDS < line.start - quote.at < 10
+        if line.speaker is quote.speaker and -REQUOTE_SECONDS < line.start - quote.at < 10
     ]
     near.sort(key=lambda line: abs(line.start - quote.at))
     for line in near:

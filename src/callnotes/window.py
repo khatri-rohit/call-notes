@@ -68,9 +68,7 @@ def _safe(
         except CallNotesError as e:
             return {"error": str(e)}
         except requests.RequestException:
-            return {
-                "error": "The model or the speech service is not answering. Is it running?"
-            }
+            return {"error": "The model or the speech service is not answering. Is it running?"}
         except OSError:
             return {"error": "Windows could not read or write a file. Try again."}
         except comtypes.COMError:
@@ -161,9 +159,7 @@ class Api:
         """Tasks that are not done, from every page."""
         from callnotes.view import tasks_view
 
-        return tasks_view(
-            self._store.open_tasks(), datetime.now().date(), older=_flag(older)
-        )
+        return tasks_view(self._store.open_tasks(), datetime.now().date(), older=_flag(older))
 
     # --- a call
 
@@ -190,9 +186,9 @@ class Api:
             empty = Page(state.page, call=call_info(state.call, state.picked.app))
             info = PageInfo(state.page, Kind.PAGE, empty)
         page = page_view(self._store, info, is_live=True)
-        return {
-            "call": {"seconds": state.elapsed, "app": state.picked.app or "all sound"}
-        } | {"page": page}
+        return {"call": {"seconds": state.elapsed, "app": state.picked.app or "all sound"}} | {
+            "page": page
+        }
 
     @_safe
     def end_call(self) -> Data:
@@ -280,15 +276,11 @@ class Api:
         )
 
     @_safe
-    def rename_node(
-        self, page: object, block: object, node: object, label: object
-    ) -> Data:
+    def rename_node(self, page: object, block: object, node: object, label: object) -> Data:
         """Rename a box."""
         return self._change(
             _page_id(page),
-            lambda p: edit.rename_node(
-                p, BlockId(_text(block)), _text(node), _text(label)
-            ),
+            lambda p: edit.rename_node(p, BlockId(_text(block)), _text(node), _text(label)),
         )
 
     @_safe
@@ -494,17 +486,15 @@ class Api:
         self._improver.close()
         self._audio.shutdown(wait=True)
 
-    def _run_ask(
-        self, mine: int, name: PageId, words: str, block: BlockId | None
-    ) -> None:
+    def _run_ask(self, mine: int, name: PageId, words: str, block: BlockId | None) -> None:
         """Carry out a request off the window's thread. A newer ask or Stop drops the answer."""
         try:
             state = self._idle()
             before = {b.id for b in self._store.load(name).blocks}
-            changed = state.ask(name, words, block)
-            new = [b.id for b in changed.blocks if b.id not in before]
-            if mine != self._ask_run:
+            changed = state.ask(name, words, block, lambda: mine == self._ask_run)
+            if changed is None:
                 return
+            new = [b.id for b in changed.blocks if b.id not in before]
             self._emit(
                 {"type": "asked", "changed": block or (new[0] if new else None)}
                 | self._written(name)
@@ -543,9 +533,7 @@ class Api:
         app = choices.choose_app(
             remembered.app, self._settings.app, running, apps.apps_using_microphone()
         )
-        speaker = choices.choose_device(
-            remembered.speaker, self._settings.speaker, speakers
-        )
+        speaker = choices.choose_device(remembered.speaker, self._settings.speaker, speakers)
         mic = choices.choose_device(
             remembered.microphone, self._settings.microphone, microphones
         )
@@ -610,12 +598,8 @@ class Api:
         if not isinstance(state, InCall):
             return None
         self._state = state.stop()
-        saved = ", ".join(
-            f"{side} {time:.1f} s" for side, time in state.saved_seconds.items()
-        )
-        logging.getLogger("callnotes").info(
-            "Call ended: %s, saved %s", state.page, saved
-        )
+        saved = ", ".join(f"{side} {time:.1f} s" for side, time in state.saved_seconds.items())
+        logging.getLogger("callnotes").info("Call ended: %s, saved %s", state.page, saved)
         return state
 
     def _finish_call(self, problem: str = "") -> bool:
@@ -661,9 +645,7 @@ class Api:
             case live.Trouble(message):
                 self._emit({"type": "trouble", "text": message, "is_lasting": False})
             case audio.Silent():
-                self._emit(
-                    {"type": "trouble", "text": describe(event), "is_lasting": True}
-                )
+                self._emit({"type": "trouble", "text": describe(event), "is_lasting": True})
             case audio.Failed():
                 self._finish_call(describe(event))
             case audio.HeardAgain():
@@ -676,9 +658,7 @@ class Api:
     def _live_page(self, page: Page) -> Data:
         """Describe the page of the running call."""
         return {
-            "page": page_view(
-                self._store, PageInfo(page.id, Kind.PAGE, page), is_live=True
-            )
+            "page": page_view(self._store, PageInfo(page.id, Kind.PAGE, page), is_live=True)
         }
 
     def _try_describe(self, page: PageId) -> Data:
@@ -730,9 +710,7 @@ def _notes_ready(settings: Settings) -> bool:
         return True
     path = "/api/tags" if settings.summary_provider == "ollama" else "/models"
     try:
-        requests.get(
-            settings.summary_url + path, headers=settings.summary_headers, timeout=0.3
-        )
+        requests.get(settings.summary_url + path, headers=settings.summary_headers, timeout=0.3)
         return True
     except requests.RequestException:
         return False

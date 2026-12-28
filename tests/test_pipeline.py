@@ -69,9 +69,7 @@ def call(settings: Settings) -> Call:
     return call
 
 
-def fake_services(
-    monkeypatch: pytest.MonkeyPatch, lines: list[Utterance]
-) -> list[Notes]:
+def fake_services(monkeypatch: pytest.MonkeyPatch, lines: list[Utterance]) -> list[Notes]:
     """Replace Whisper and the model with fixed answers. Returns the notes that the model
     was given each time."""
     given: list[Notes] = []
@@ -126,9 +124,7 @@ def test_full_pass_waits_while_a_call_is_running(
         return waiting["left"] >= 0
 
     monkeypatch.setattr("callnotes.pipeline.time.sleep", slept.append)
-    page = pipeline.write_notes(
-        settings, call, lambda _: None, "Cliq", should_wait=should_wait
-    )
+    page = pipeline.write_notes(settings, call, lambda _: None, "Cliq", should_wait=should_wait)
     assert page and slept
 
 
@@ -139,9 +135,7 @@ def test_redoing_notes_keeps_what_the_user_touched(
     given = fake_services(monkeypatch, LINES)
     page = write(settings, call)
     mine = Note(NoteId("i9"), Point("My own"), is_mine=True)
-    changed = dataclasses.replace(
-        page, title="Mine", title_is_mine=True, notes=(*NOTES, mine)
-    )
+    changed = dataclasses.replace(page, title="Mine", title_is_mine=True, notes=(*NOTES, mine))
     Store(settings).save(changed)
     again = write(settings, call)
     assert given == [(), (mine,)]
@@ -161,9 +155,7 @@ def test_older_notes_are_not_lost(
     assert (call.history / "notes.md").read_text(encoding="utf-8") == "old text"
 
     call.page_data.unlink()
-    lists: dict[str, Any] = dict.fromkeys(
-        ("key_points", "decisions", "action_items"), []
-    )
+    lists: dict[str, Any] = dict.fromkeys(("key_points", "decisions", "action_items"), [])
     old = {"version": 1, "revision": 7, "summary": "Old", "open_questions": []} | lists
     call.note.write_text(json.dumps(old), encoding="utf-8")
     assert write(settings, call).blocks == ()
@@ -206,9 +198,7 @@ def test_notes_as_text(call: Call) -> None:
         "## Decided\n- Launch on 27 January.\n\n"
         "## Still open\n- Who helps?\n"
     )
-    assert format_notes(page_with(call, title="")).startswith(
-        "# Call on Monday, 5 January"
-    )
+    assert format_notes(page_with(call, title="")).startswith("# Call on Monday, 5 January")
 
 
 @pytest.mark.parametrize(
@@ -233,9 +223,7 @@ def test_page_marks_the_words_behind_each_note(call: Call) -> None:
     """Spoken or generated text must show up as text, never run as part of the page."""
     attack = "</textarea><script>alert(1)</script>"
     html = build_page(page_with(call, *NOTES, title=attack), LINES)
-    assert (
-        html.count("So <mark>the 27th</mark>?") == 2
-    )  # behind Why? and in the conversation
+    assert html.count("So <mark>the 27th</mark>?") == 2  # behind Why? and in the conversation
     assert "Yes, <mark>I &lt;b&gt;will&lt;/b&gt; do it</mark>." in html
     assert html.count("Why?") == 2 and "Send &lt;docs&gt;" in html
     assert "<script>alert" not in html
@@ -267,3 +255,28 @@ def test_overlapping_and_unknown_quotes_do_not_break_a_line(call: Call) -> None:
     )
     html = build_page(page_with(call, Note(NoteId("i1"), Point("p"), quotes)), LINES)
     assert "<mark>So the 27th</mark>?" in html
+
+
+def test_a_silent_call_is_not_tried_again_at_every_start(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its page exists since the start of the call, and the full pass has nothing to add."""
+    fake_services(monkeypatch, [])
+    store = Store(settings)
+    info = dataclasses.replace(call_info(call), is_final=False)
+    store.save(Page(PageId(NAME), call=info))
+    assert store.needing_pass() == (NAME,)
+    assert pipeline.write_notes(settings, call, lambda _: None) is None
+    assert store.needing_pass() == ()
+
+
+def test_undo_never_goes_back_to_the_empty_page_of_a_call(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody ever saw it, so undoing to it would look like losing the notes."""
+    fake_services(monkeypatch, LINES)
+    store = Store(settings)
+    info = dataclasses.replace(call_info(call), is_final=False)
+    store.save(Page(PageId(NAME), call=info))
+    assert pipeline.write_notes(settings, call, lambda _: None)
+    assert not store.can_undo(PageId(NAME))

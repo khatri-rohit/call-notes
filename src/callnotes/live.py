@@ -1,7 +1,8 @@
 """Follow a call while it is recorded: pieces of audio become lines, and lines become notes.
 
 It only reads the growing recordings, so it can never slow down or harm them. One thread
-makes lines and another makes notes, so slow notes never delay lines. Whatever fails is tried
+makes lines and another makes notes, so slow notes never delay lines. A third says how both
+are doing, so that it is told even while they wait for an answer. Whatever fails is tried
 again. The full pass after the call makes everything again anyway.
 """
 
@@ -118,9 +119,7 @@ class Cutter:
         """Start at the beginning of a recording."""
         self._position = 0  # of the first sample in _rest
         self._rest = np.zeros(0, np.int16)
-        self._windows: list[wav.Samples] = (
-            []
-        )  # the current piece, or what was before it
+        self._windows: list[wav.Samples] = []  # the current piece, or what was before it
         self._levels: list[float] = []  # the loudness of each of them
         self._loud = 0
         self._quiet = 0  # in a row
@@ -188,9 +187,7 @@ class Cutter:
 
     def _limit(self) -> float:
         """How loud speech must be: clearly above the noise of the room."""
-        noise = (
-            float(np.percentile(self._recent, 10)) if len(self._recent) > 20 else 0.0
-        )
+        noise = float(np.percentile(self._recent, 10)) if len(self._recent) > 20 else 0.0
         return max(QUIETEST_SPEECH, min(3 * noise, LOUDEST_NOISE))
 
     def _take(self, count: int) -> Piece | None:
@@ -260,26 +257,26 @@ class Live:
         self._app = app
         self._clock = clock
         self._on_event = on_event
-        self._followers = {
-            speaker: Follower(call.audio(speaker)) for speaker in Speaker
-        }
+        self._followers = {speaker: Follower(call.audio(speaker)) for speaker in Speaker}
         self._captioned = dict.fromkeys(Speaker, 0)  # up to which sample
         self._ended = threading.Event()
         self._lock = threading.Lock()  # for everything below, and for saving
         self._lines: list[Utterance] = []
         self._waiting: list[Utterance] = []  # lines without notes yet
+        self._arrived: dict[Utterance, float] = {}  # when each of those was made
         self._waiting_since = 0.0
         self._page = Page(PageId(call.name))
         self._speech_ready = False
         self._speech_ok = True
         self._notes_ok = True
         self._piece_since = 0.0
-        self._line_since = 0.0
         self._status = CallStatus(Flow.STARTING, Flow.WORKING, "")
+        # From the first moment, so that a call that is cut off is finished after a restart.
+        self._save_page(self._page)
 
     def __enter__(self) -> Self:
-        """Start both threads."""
-        for work in (self._make_lines, self._make_notes):
+        """Start all threads."""
+        for work in (self._make_lines, self._make_notes, self._watch):
             threading.Thread(target=work, daemon=True).start()
         return self
 
@@ -306,21 +303,24 @@ class Live:
         info = replace(call_info(self._call, self._app), is_final=False)
         self._page = self._store.save(replace(page, call=info), keep_history=False)
 
-    def _emit_status(self) -> None:
-        """Tell the window if lines or notes have fallen behind."""
-        now = time.monotonic()
-        piece_age = (now - self._piece_since) if self._piece_since else None
-        line_age = (now - self._line_since) if self._line_since else None
-        status = call_status(
-            speech_ready=self._speech_ready,
-            speech_ok=self._speech_ok,
-            notes_ok=self._notes_ok,
-            piece_age=piece_age if not self._speech_ok or self._piece_since else None,
-            line_age=line_age if self._waiting else None,
-        )
-        if status != self._status:
-            self._status = status
-            self._report(Status(status))
+    def _watch(self) -> None:
+        """Tell the window when lines or notes fall behind, stop or work again. Only this
+        thread does, because the others can be waiting for the answer that is late."""
+        while not self._ended.wait(POLL_SECONDS):
+            now = time.monotonic()
+            piece_since = self._piece_since
+            with self._lock:
+                oldest = min((self._arrived[line] for line in self._waiting), default=None)
+            status = call_status(
+                speech_ready=self._speech_ready,
+                speech_ok=self._speech_ok,
+                notes_ok=self._notes_ok,
+                piece_age=now - piece_since if piece_since else None,
+                line_age=None if oldest is None else now - oldest,
+            )
+            if status != self._status:
+                self._status = status
+                self._report(Status(status))
 
     def _report(self, event: Event) -> None:
         """Pass on an event, unless the call has ended."""
@@ -335,15 +335,16 @@ class Live:
         while not self._ended.is_set():
             try:
                 for speaker, follower in self._followers.items():
-                    pieces += [
-                        (speaker, piece) for piece in follower.read(self._clock())
-                    ]
+                    pieces += [(speaker, piece) for piece in follower.read(self._clock())]
                 if not pieces:
                     # Complete lines come first, so captions can never delay them.
                     if not self._caption():
                         self._ended.wait(POLL_SECONDS)
                     continue
                 speaker, piece = pieces[0]
+                # Since it was said, so a queue that grows is noticed too.
+                said = (piece.start + len(piece.samples)) / wav.SAMPLE_RATE
+                self._piece_since = time.monotonic() - max(0.0, self._clock() - said)
                 self._add_lines(
                     transcribe_piece(
                         self._settings,
@@ -357,7 +358,6 @@ class Live:
                 attempts = 0
                 self._speech_ok = True
                 self._piece_since = 0.0
-                self._emit_status()
             except Exception as e:
                 # While Whisper is away, pieces wait. One that it refuses must not block
                 # the others.
@@ -367,9 +367,6 @@ class Live:
                     del pieces[0]
                     attempts = 0
                 self._speech_ok = False
-                if not self._piece_since:
-                    self._piece_since = time.monotonic()
-                self._emit_status()
                 self._report(Trouble("Lines are delayed. The recording goes on."))
                 self._ended.wait(RETRY_SECONDS)
 
@@ -403,11 +400,9 @@ class Live:
                 transcribe_piece(self._settings, Speaker.ME, 0, silence)
                 self._speech_ready = True
                 self._speech_ok = True
-                self._emit_status()
                 return
             except (CallNotesError, requests.RequestException) as e:
                 self._speech_ready = False
-                self._emit_status()
                 self._report(Trouble(f"No lines yet. The recording goes on. {e}"))
                 self._ended.wait(6 * RETRY_SECONDS)
 
@@ -420,7 +415,7 @@ class Live:
                 return
             self._waiting = sorted([*self._waiting, *lines])
             self._waiting_since = time.monotonic()
-            self._line_since = time.monotonic()
+            self._arrived |= dict.fromkeys(lines, self._waiting_since)
             self._lines = sorted([*self._lines, *lines])
             self._store.save_lines(self._page.id, self._lines)
         for line in lines:
@@ -441,36 +436,32 @@ class Live:
             quiet = waited >= NOTES_AFTER_QUIET
             late = waited >= NOTES_AFTER_SECONDS
             if not new or (len(new) < NOTES_AFTER_LINES and not quiet and not late):
-                self._emit_status()
                 continue
+            sent = self._page.notes
             try:
                 notes = update(
                     self._settings,
-                    self._page.notes,
+                    sent,
                     earlier,
                     new,
                     timeout=LIVE_REPLY_SECONDS,
                 ).notes
-                self._save_notes(notes, new)
+                self._save_notes(sent, notes, new)
                 earlier = [*earlier, *new][-EARLIER_LINES:]
                 self._notes_ok = True
-                self._emit_status()
             except Exception:
                 self._notes_ok = False
-                self._emit_status()
-                self._report(
-                    Trouble("Notes are delayed. The recording and lines go on.")
-                )
+                self._report(Trouble("Notes are delayed. The recording and lines go on."))
                 self._ended.wait(RETRY_SECONDS)
 
-    def _save_notes(self, notes: Notes, used: list[Utterance]) -> None:
+    def _save_notes(self, sent: Notes, notes: Notes, used: list[Utterance]) -> None:
         """Save the notes first, then show them."""
         with self._lock:
             if self._ended.is_set():
                 return
             # What the user did while the model was thinking wins, and ids do not collide.
             before = self._page.notes
-            notes = take_model_notes(before, notes)
+            notes = take_model_notes(before, sent, notes)
             if notes != before:
                 self._save_page(replace(self._page, notes=notes))
             self._waiting = [line for line in self._waiting if line not in used]

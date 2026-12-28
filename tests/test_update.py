@@ -93,9 +93,7 @@ def test_new_notes_get_their_exact_words() -> None:
     ("line", "quote"),
     [(4, "Ravi will write them"), (3, "Ravi can write them"), (9, "x"), (0, "x")],
 )
-def test_note_with_a_wrong_quote_is_kept_but_marks_nothing(
-    line: int, quote: str
-) -> None:
+def test_note_with_a_wrong_quote_is_kept_but_marks_nothing(line: int, quote: str) -> None:
     """Changed words, or the wrong line, must never be shown as something that was said."""
     found = item(text="Ravi helps", line=line, quote=quote)
     note = apply_reply((), LINES, reply(new=[found])).notes[0]
@@ -119,16 +117,12 @@ def test_finished_task_is_ticked_and_stays_so() -> None:
     """It can be finished in the same lines or in later ones. A correction does not undo it."""
     new = item(kind="task", text="Ask Ravi", owner="Me", done=True)
     finished = {"id": "i1", "done": True, "line": 3, "quote": "Wednesday is better"}
-    first, _, third = apply_reply(
-        NOTES, LINES, reply(new=[new], changed=[finished])
-    ).notes
+    first, _, third = apply_reply(NOTES, LINES, reply(new=[new], changed=[finished])).notes
     assert first.content == Task("Send the pricing text", ME, "Tuesday", done=True)
     assert len(first.quotes) == 2 and third.content == Task("Ask Ravi", ME, done=True)
     correction = {"id": "i1", "deadline": "Friday", "done": False}
     again = apply_reply((first,), LINES, reply(changed=[correction])).notes[0]
-    assert again.content == Task(
-        "Send the pricing text", ME, "Friday", "Tuesday", done=True
-    )
+    assert again.content == Task("Send the pricing text", ME, "Friday", "Tuesday", done=True)
 
 
 def test_change_that_changes_nothing_adds_no_quote() -> None:
@@ -232,9 +226,7 @@ def test_long_call_is_split_without_losing_lines() -> None:
     assert not list(split_lines([]))
 
 
-def test_parts_build_on_each_other(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_parts_build_on_each_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each part must see the notes of the one before, and a few of its lines."""
     lines = [Utterance(i, ME, f"line {i}") for i in range(PART_LINES + 2)]
     requests: list[dict[str, Any]] = []
@@ -279,3 +271,29 @@ def test_reply_that_does_not_fit_is_asked_for_in_halves(
     monkeypatch.setattr(llm, "ask", answer)
     notes = update.update(load_settings(tmp_path, {}), (), [], LINES).notes
     assert [note.quotes[0].at for note in notes] == [line.start for line in LINES]
+
+
+def test_a_reply_in_the_wrong_form_does_not_cost_the_whole_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same question can give the same bad answer, so it is asked in two halves."""
+    asked: list[int] = []
+
+    def answer(_: Any, _prompt: str, text: str, *_rest: Any, **_kw: Any) -> str:
+        """Fail once, in the second part of the call."""
+        asked.append(len(json.loads(text)["new_lines"]))
+        return "Sorry." if len(asked) == 2 else reply()
+
+    monkeypatch.setattr(llm, "ask", answer)
+    lines = [Utterance(n, ME, f"line {n}") for n in range(PART_LINES + 10)]
+    update_all(load_settings(tmp_path, {}), (), lines, lambda *_: None)
+    assert asked == [PART_LINES, 10, 5, 5]
+
+
+def test_a_model_that_never_answers_well_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asking in ever smaller parts must end."""
+    monkeypatch.setattr(llm, "ask", lambda *_, **_kw: "Sorry.")
+    with pytest.raises(CallNotesError, match="valid JSON"):
+        update_all(load_settings(tmp_path, {}), (), LINES, lambda *_: None)

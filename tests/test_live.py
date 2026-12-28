@@ -10,11 +10,12 @@ import numpy as np
 import pytest
 import requests
 
-from callnotes import live, pipeline, wav
+from callnotes import live, models, pipeline, wav
 from callnotes.config import Settings, load_settings
 from callnotes.live import Cutter, Follower, Live, NewLine, NewNotes, Piece, Trouble
 from callnotes.models import (
     CallNotesError,
+    Flow,
     Note,
     NoteId,
     Notes,
@@ -23,7 +24,7 @@ from callnotes.models import (
     Speaker,
     Utterance,
 )
-from callnotes.storage import new_call, recording_lock
+from callnotes.storage import Call, new_call, recording_lock
 from callnotes.store import Store
 from callnotes.update import Update
 
@@ -141,9 +142,7 @@ def test_failures_only_delay_lines_and_notes(
     failures = {"whisper": 5, "model": 2}
     may_answer = threading.Event()
 
-    def transcribe(
-        _: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any
-    ) -> Any:
+    def transcribe(_: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any) -> Any:
         """Be unreachable at first. The silent warm-up piece has no words."""
         if not piece.any():
             return []
@@ -152,9 +151,7 @@ def test_failures_only_delay_lines_and_notes(
             raise requests.ConnectionError
         return [Utterance(offset, speaker, f"{speaker} speaks")]
 
-    def answer(
-        _: Any, notes: Notes, _earlier: Any, new: list[Utterance], **_kw: Any
-    ) -> Update:
+    def answer(_: Any, notes: Notes, _earlier: Any, new: list[Utterance], **_kw: Any) -> Update:
         """Fail at first, then make one note of each line."""
         if failures["model"]:
             failures["model"] -= 1
@@ -204,9 +201,7 @@ def test_caption_shows_words_before_the_pause(
         with wav.open_writer(call.audio(speaker)) as writer:
             writer.writeframes(samples.tobytes())
 
-    def transcribe(
-        _: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any
-    ) -> Any:
+    def transcribe(_: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any) -> Any:
         """Write what the warm-up piece does not have."""
         return [Utterance(offset, speaker, "so far")] if piece.any() else []
 
@@ -216,9 +211,7 @@ def test_caption_shows_words_before_the_pause(
         wait_for(lambda: any(isinstance(event, live.Hearing) for event in events))
         time.sleep(0.1)
         heard = [event for event in events if not isinstance(event, live.Status)]
-        assert heard == [
-            live.Hearing(Speaker.THEM, "so far")
-        ]  # once, since nothing was added
+        assert heard == [live.Hearing(Speaker.THEM, "so far")]  # once, since nothing was added
 
 
 def test_nothing_is_saved_after_the_call(
@@ -228,11 +221,89 @@ def test_nothing_is_saved_after_the_call(
     call = new_call(settings)
     call.folder.mkdir(parents=True)
     follow = Live(settings, call, "", lambda: 0.0, lambda _: None)
+    before = {path.name: path.read_bytes() for path in call.folder.iterdir()}
     follow.__exit__(None, None, None)
     line = Utterance(1, Speaker.ME, "late")
     follow._add_lines([line])
-    follow._save_notes((Note(NoteId("i1"), Point("late")),), [line])
-    assert not list(call.folder.iterdir())
+    follow._save_notes((), (Note(NoteId("i1"), Point("late")),), [line])
+    assert before == {path.name: path.read_bytes() for path in call.folder.iterdir()}
+
+
+def quiet_call(settings: Settings) -> Call:
+    """A call in which the recordings hold a second of silence."""
+    call = new_call(settings)
+    call.folder.mkdir(parents=True)
+    for speaker in Speaker:
+        with wav.open_writer(call.audio(speaker)) as writer:
+            writer.writeframes(sound(1, 0).tobytes())
+    return call
+
+
+@pytest.mark.parametrize("is_talking", [True, False])
+def test_a_model_that_hangs_is_noticed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, is_talking: bool
+) -> None:
+    """It gives no error, and neither new lines nor silence may hide that notes are late."""
+    monkeypatch.setattr(models, "NOTES_BEHIND_SECONDS", 0.3)
+    monkeypatch.setattr(live, "transcribe_piece", lambda *_: [])
+    release = threading.Event()
+
+    def hang(_: Any, notes: Notes, *_rest: Any, **_kw: Any) -> Update:
+        """Answer only when the test is over."""
+        release.wait(5)
+        return Update("", notes)
+
+    monkeypatch.setattr(live, "update", hang)
+    events: list[live.Event] = []
+
+    def shown() -> list[Flow]:
+        """What the window was told about the notes."""
+        return [event.status.notes for event in events if isinstance(event, live.Status)]
+
+    with Live(settings, quiet_call(settings), "", lambda: 1.0, events.append) as follow:
+        for number in range(8):
+            if is_talking or number == 0:
+                follow._add_lines([Utterance(number, Speaker.ME, f"line {number}")])
+            time.sleep(0.1)
+        assert Flow.BEHIND in shown()
+        release.set()
+        wait_for(lambda: shown()[-1] is Flow.WORKING)
+
+
+def test_a_whisper_that_hangs_is_noticed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line must not say Listening while a piece waits for its words."""
+    monkeypatch.setattr(models, "LINES_BEHIND_SECONDS", 0.2)
+    call = quiet_call(settings)
+    with wav.open_writer(call.audio(Speaker.ME)) as writer:
+        writer.writeframes(np.concatenate([sound(1, 3000), sound(1, 0)]).tobytes())
+    release = threading.Event()
+
+    def hang(_: Any, _speaker: Any, _offset: Any, piece: Any, *_rest: Any) -> Any:
+        """Only the warm-up piece is answered at once."""
+        if piece.any():
+            release.wait(5)
+        return []
+
+    monkeypatch.setattr(live, "transcribe_piece", hang)
+    events: list[live.Event] = []
+
+    def shown() -> list[Flow]:
+        """What the window was told about the lines."""
+        return [event.status.lines for event in events if isinstance(event, live.Status)]
+
+    with Live(settings, call, "", lambda: 2.0, events.append):
+        wait_for(lambda: Flow.BEHIND in shown())
+        release.set()
+        wait_for(lambda: shown()[-1] is Flow.WORKING)
+
+
+def test_a_call_without_notes_yet_is_finished_after_a_crash(settings: Settings) -> None:
+    """The app can stop before the first note, or while Whisper is away."""
+    call = quiet_call(settings)
+    Live(settings, call, "Cliq", lambda: 1.0, lambda _: None)
+    assert Store(settings).needing_pass() == (PageId(call.name),)
 
 
 def test_only_one_call_is_recorded_at_a_time(settings: Settings) -> None:

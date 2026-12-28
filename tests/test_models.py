@@ -13,9 +13,7 @@ from callnotes.models import (
     quote_from,
 )
 
-LINE = Utterance(
-    4.5, Speaker.THEM, "Yes, the 27th of January works. It\u2019s  settled then."
-)
+LINE = Utterance(4.5, Speaker.THEM, "Yes, the 27th of January works. It\u2019s  settled then.")
 
 
 @pytest.mark.parametrize(
