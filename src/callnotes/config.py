@@ -28,6 +28,7 @@ class Settings:
     open_notes: bool
     microphone: str
     speaker: str
+    app: str
     speech_device: str
     speech_model: str
     language: str
@@ -75,6 +76,7 @@ def load_settings(
         open_notes=_yes_no(values, "OPEN_NOTES"),
         microphone=values["MICROPHONE"],
         speaker=values["SPEAKER"],
+        app=values["APP"],
         speech_device=_choice(values, "SPEECH_DEVICE", ("cuda", "cpu")),
         speech_model=_required(values, "SPEECH_MODEL"),
         language=values["LANGUAGE"],

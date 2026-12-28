@@ -1,7 +1,12 @@
 """The data types that the other modules pass to each other."""
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from difflib import SequenceMatcher
 from enum import StrEnum
+from typing import ClassVar, NewType
 
 
 class CallNotesError(Exception):
@@ -25,20 +30,249 @@ class Utterance:
 
 
 @dataclass(frozen=True)
-class ActionItem:
-    """Something a person agreed or was asked to do."""
+class Change:
+    """Something that changed in the recording, such as another microphone."""
 
-    owner: str
-    task: str
-    deadline: str
+    at: float
+    text: str
+
+
+PageId = NewType("PageId", str)
+NoteId = NewType("NoteId", str)
+BlockId = NewType("BlockId", str)
 
 
 @dataclass(frozen=True)
-class CallNotes:
-    """The finished summary of a call."""
+class Quote:
+    """Exact words from the transcript. Built only by quote_from(), which checks them, or
+    read back from a saved page."""
 
-    summary: str
-    key_points: list[str]
-    decisions: list[str]
-    action_items: list[ActionItem]
-    open_questions: list[str]
+    at: float  # start of the line in seconds, because line numbers change
+    speaker: Speaker
+    text: str
+
+
+@dataclass(frozen=True)
+class Task:
+    """Something a person agreed to do."""
+
+    kind: ClassVar[str] = "task"
+    text: str
+    owner: Speaker
+    deadline: str = ""
+    earlier_deadline: str = ""  # shown struck out during the call
+    done: bool = False
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Something both sides agreed on."""
+
+    kind: ClassVar[str] = "decision"
+    text: str
+
+
+@dataclass(frozen=True)
+class Question:
+    """Something that was asked. It stays open until somebody answers it."""
+
+    kind: ClassVar[str] = "question"
+    text: str
+    is_answered: bool = False
+
+
+@dataclass(frozen=True)
+class Point:
+    """Another fact worth remembering."""
+
+    kind: ClassVar[str] = "point"
+    text: str
+
+
+Content = Task | Decision | Question | Point
+
+
+@dataclass(frozen=True)
+class Note:
+    """One note on a page, with the words that prove it."""
+
+    id: NoteId
+    content: Content
+    quotes: tuple[Quote, ...] = ()  # two when a plan changed, none when nothing was found
+    is_mine: bool = False  # you edited, ticked or added it, so the model may not touch it
+
+
+@dataclass(frozen=True)
+class TextBlock:
+    """A piece of text on a page, or a message that is ready to be sent."""
+
+    kind: ClassVar[str] = "text"
+    id: BlockId
+    text: str
+    title: str = ""
+    is_message: bool = False
+
+
+@dataclass(frozen=True)
+class TableBlock:
+    """A table. Every row has as many cells as there are columns."""
+
+    kind: ClassVar[str] = "table"
+    id: BlockId
+    title: str
+    columns: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+
+
+class NodeKind(StrEnum):
+    """What a box in a diagram stands for, which decides its shape."""
+
+    START = "start"
+    STEP = "step"
+    DECISION = "decision"
+    END = "end"
+    USER = "user"
+    APP = "app"
+    SERVICE = "service"
+    DATABASE = "database"
+    QUEUE = "queue"
+    EXTERNAL = "external"
+
+
+@dataclass(frozen=True)
+class Node:
+    """One box in a diagram. The user can drag it away from where the app puts it."""
+
+    id: str
+    label: str
+    kind: NodeKind = NodeKind.STEP
+    moved_x: float = 0.0
+    moved_y: float = 0.0
+
+
+@dataclass(frozen=True)
+class Edge:
+    """An arrow between two boxes, named by their ids."""
+
+    source: str
+    target: str
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class DiagramBlock:
+    """A flowchart or a system diagram. Every arrow joins two boxes that exist."""
+
+    kind: ClassVar[str] = "diagram"
+    id: BlockId
+    title: str
+    nodes: tuple[Node, ...]
+    edges: tuple[Edge, ...]
+
+
+@dataclass(frozen=True)
+class ChartPoint:
+    """One value in a chart."""
+
+    label: str
+    value: float
+    is_marked: bool = False
+
+
+@dataclass(frozen=True)
+class ChartBlock:
+    """A chart with bars or a line."""
+
+    kind: ClassVar[str] = "chart"
+    id: BlockId
+    title: str
+    is_line: bool
+    unit: str
+    points: tuple[ChartPoint, ...]
+
+
+Block = TextBlock | TableBlock | DiagramBlock | ChartBlock
+
+
+@dataclass(frozen=True)
+class CallInfo:
+    """What was recorded. A part that is not known is blank, None or 0."""
+
+    app: str
+    started: datetime | None
+    seconds: float
+
+
+@dataclass(frozen=True)
+class Page:
+    """Notes and blocks, from a call or from an idea."""
+
+    id: PageId
+    title: str = ""  # blank until the full pass or the user names it
+    title_is_mine: bool = False
+    them: str = Speaker.THEM.value  # the other person's name
+    call: CallInfo | None = None  # None for a page without a call
+    notes: tuple[Note, ...] = ()
+    blocks: tuple[Block, ...] = ()
+    revision: int = 0  # 0 until it is saved
+
+
+Lines = Sequence[Utterance]
+Notes = tuple[Note, ...]
+
+# Models often write a curly quotation mark as a straight one. Same length, so positions match.
+REQUOTE_SECONDS = 20  # a line of the full pass can begin this much earlier
+REQUOTE_SHARE = 0.6  # of the words must still be there
+_STRAIGHT = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
+
+
+def quote_from(line: Utterance, words: str) -> Quote | None:
+    """Find these exact words in a line, and return them as the line has them.
+
+    Capitals, spacing and the final full stop may differ. None means that they were not
+    said there, so they must not be shown as a quote.
+    """
+    wanted = words.translate(_STRAIGHT).strip(' \n"').rstrip(" .,!?\u0964").split()
+    if not wanted:
+        return None
+    pattern = r"(?<!\w)" + r"\s+".join(map(re.escape, wanted)) + r"(?!\w)"
+    found = re.search(pattern, line.text.translate(_STRAIGHT), re.IGNORECASE)
+    if not found:
+        return None
+    return Quote(line.start, line.speaker, line.text[found.start() : found.end()])
+
+
+def requote(quote: Quote, lines: Lines) -> Quote | None:
+    """Find a quote again after the call was transcribed anew, which can change a few words
+    and move a line by some seconds. None means that it is no longer there."""
+    near = [
+        line
+        for line in lines
+        if line.speaker is quote.speaker and -REQUOTE_SECONDS < line.start - quote.at < 10
+    ]
+    near.sort(key=lambda line: abs(line.start - quote.at))
+    for line in near:
+        if exact := quote_from(line, quote.text):
+            return exact
+    wanted = re.findall(r"\w+", quote.text.lower())
+    for line in near:
+        words = list(re.finditer(r"\w+", line.text))
+        spoken = [word.group().lower() for word in words]
+        matcher = SequenceMatcher(None, wanted, spoken, autojunk=False)
+        blocks = [block for block in matcher.get_matching_blocks() if block.size]
+        if sum(block.size for block in blocks) >= REQUOTE_SHARE * len(wanted) > 0:
+            first, last = words[blocks[0].b], words[blocks[-1].b + blocks[-1].size - 1]
+            text = line.text[first.start() : last.end()]
+            if len(text) <= 2 * len(quote.text):
+                return Quote(line.start, line.speaker, text)
+    return None
+
+
+def make_task(owner: str, text: str, deadline: str) -> Task:
+    """Build a task from an owner in free text. A name other than "Me" or "Them" is the
+    other side, and is kept in the text."""
+    name = owner.strip()
+    if name.lower() == Speaker.ME.lower():
+        return Task(text, Speaker.ME, deadline)
+    is_known = name.lower() in ("", Speaker.THEM.lower())
+    return Task(text if is_known else f"{name}: {text}", Speaker.THEM, deadline)

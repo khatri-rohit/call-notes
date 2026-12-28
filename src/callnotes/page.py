@@ -1,68 +1,126 @@
-"""Build the notes page: one HTML file that works offline and needs no server."""
+"""Build the web page of a call: one HTML file that works offline and needs no server."""
 
 from collections.abc import Iterable
-from datetime import datetime
+from dataclasses import replace
 from html import escape
 from pathlib import Path
 from string import Template
 
-from callnotes.models import ActionItem, CallNotes, Speaker, Utterance
-from callnotes.report import format_notes, format_time
+from callnotes.models import (
+    Block,
+    Lines,
+    Note,
+    Page,
+    Quote,
+    Speaker,
+    TableBlock,
+    Task,
+    TextBlock,
+    Utterance,
+)
+from callnotes.report import (
+    block_text,
+    format_notes,
+    format_time,
+    grouped_notes,
+    heading,
+    opening,
+    when,
+)
 
 TEMPLATE = Path(__file__).with_name("page.html")
 
 
-def build_page(title: str, notes: CallNotes, lines: Iterable[Utterance]) -> str:
-    """Fill the template, with the reader's own tasks first.
+def build_page(page: Page, lines: Lines) -> str:
+    """Fill the template. The words behind each note are marked in the conversation.
 
-    All call text is escaped, so it is shown as text and never run as code.
+    All text of people and of the model is escaped, so it is never run as code.
     """
-    mine = [item for item in notes.action_items if _is_mine(item)]
-    others = [item for item in notes.action_items if not _is_mine(item)]
+    quotes = [quote for note in page.notes for quote in note.quotes]
+    title = heading(page)
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         title=escape(title),
-        heading=escape(_heading(title)),
-        my_tasks=_list(_task(item, show_owner=False) for item in mine),
-        other_tasks=_list(_task(item, show_owner=True) for item in others),
-        decisions=_list(map(escape, notes.decisions)),
-        open_questions=_list(map(escape, notes.open_questions)),
-        summary=escape(notes.summary),
-        key_points=_list(map(escape, notes.key_points)),
-        transcript="".join(map(_transcript_line, lines)),
-        plain=escape(format_notes(title, notes)),
+        when=escape(when(page) if page.title else ""),
+        opening="".join(
+            _mark(text) if marked else escape(text) for text, marked in opening(page)
+        ),
+        blocks="".join(_block(block) for block in page.blocks),
+        notes="".join(
+            f"<section><h2>{escape(name)}</h2><ul>"
+            + "".join(_note(note, page, lines) for note in notes)
+            + "</ul></section>"
+            for name, notes in grouped_notes(page)
+        ),
+        transcript="".join(_line(line, page, quotes) for line in lines),
+        plain=escape(format_notes(page)),
     )
 
 
-def _is_mine(item: ActionItem) -> bool:
-    """Whether the reader has to do this task."""
-    return item.owner.strip().lower() == Speaker.ME.lower()
+def _block(block: Block) -> str:
+    """Write a block. A diagram becomes a list of its arrows, since only the window draws."""
+    title = f"<h2>{escape(block.title)}</h2>" if block.title else ""
+    if isinstance(block, TableBlock):
+        head = "".join(f"<th>{escape(cell)}</th>" for cell in block.columns)
+        rows = "".join(
+            "<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in row) + "</tr>"
+            for row in block.rows
+        )
+        return f"{title}<table><tr>{head}</tr>{rows}</table>"
+    if isinstance(block, TextBlock):
+        return f'{title}<p class="text">{escape(block.text)}</p>'
+    lines = block_text(replace(block, title="")).splitlines()
+    return f"{title}<ul>{''.join(f'<li>{escape(x[2:])}</li>' for x in lines)}</ul>"
 
 
-def _heading(title: str) -> str:
-    """Turn a call's folder name into a readable date, or keep a name that is not one."""
-    try:
-        started = datetime.strptime(title, "%Y-%m-%d_%H%M%S")
-    except ValueError:
-        return title
-    return f"Call on {started:%A}, {started.day} {started:%B %Y} at {started:%H:%M}"
+def _note(note: Note, page: Page, lines: Lines) -> str:
+    """Write one note, with the lines that prove it behind "Why?"."""
+    content = note.content
+    due = ""
+    if isinstance(content, Task) and content.deadline:
+        due = f' <span class="due">{escape(content.deadline)}</span>'
+    source = "".join(
+        _line(line, page, note.quotes)
+        for line in lines
+        if any(_is_from(quote, line) for quote in note.quotes)
+    )
+    why = f"<details><summary>Why?</summary>{source}</details>" if source else ""
+    return f"<li>{escape(content.text)}{due}{why}</li>"
 
 
-def _task(item: ActionItem, *, show_owner: bool) -> str:
-    """Write one task, with who does it when that is not the reader."""
-    owner = f"<b>{escape(item.owner)}:</b> " if show_owner else ""
-    due = f' <span class="due">due {escape(item.deadline)}</span>' if item.deadline else ""
-    return f"{owner}{escape(item.task)}{due}"
-
-
-def _list(items: Iterable[str]) -> str:
-    """Write a list of ready-made HTML items, or "None" when it is empty."""
-    body = "".join(f"<li>{item}</li>" for item in items)
-    return f"<ul>{body}</ul>" if body else '<p class="none">None</p>'
-
-
-def _transcript_line(line: Utterance) -> str:
-    """Write one transcript line as time, speaker and text."""
+def _line(line: Utterance, page: Page, quotes: Iterable[Quote]) -> str:
+    """Write one line of the conversation, with the quoted words marked."""
+    speaker = line.speaker if line.speaker is Speaker.ME else page.them
     return (
-        f'<div class="line {line.speaker.lower()}"><time>{format_time(line.start)}</time>'
-        f"<b>{line.speaker}</b><span>{escape(line.text)}</span></div>"
+        f'<div class="line"><time>{format_time(line.start)}</time>'
+        f"<b>{escape(speaker)}</b><q>{_highlight(line, quotes)}</q></div>"
     )
+
+
+def _is_from(quote: Quote, line: Utterance) -> bool:
+    """Whether a quote was taken from this line."""
+    return (quote.at, quote.speaker) == (line.start, line.speaker) and quote.text in line.text
+
+
+def _highlight(line: Utterance, quotes: Iterable[Quote]) -> str:
+    """Mark the quoted words. Quotes that overlap become one mark."""
+    text, result, end = line.text, "", 0
+    spans = sorted(
+        (text.index(quote.text), text.index(quote.text) + len(quote.text))
+        for quote in quotes
+        if _is_from(quote, line)
+    )
+    merged: list[tuple[int, int]] = []
+    for start, stop in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(stop, merged[-1][1]))
+        else:
+            merged.append((start, stop))
+    for start, stop in merged:
+        result += escape(text[end:start]) + _mark(text[start:stop])
+        end = stop
+    return result + escape(text[end:])
+
+
+def _mark(text: str) -> str:
+    """Highlight a piece of text."""
+    return f"<mark>{escape(text)}</mark>"

@@ -16,6 +16,20 @@ CUT_SEARCH_SECONDS = 30
 PAUSE_SECONDS = 0.8
 LONG_LINE = 200  # break at the next sentence end after this many characters
 MAX_LINE = 400  # break here even without a sentence end
+# Whisper learned from subtitles, and can write these when it hears no speech.
+SUBTITLE_PHRASES = (
+    "like and subscribe",
+    "please subscribe",
+    "subtitles by",
+    "thank you",
+    "thank you for watching",
+    "thanks for watching",
+    "you",
+)
+# Whisper's own sign that it repeats itself. Speech is around 1.5.
+REPEATING_LIMIT = 2.4
+FASTEST_SPEECH = 8.0  # words per second. Nobody talks this fast
+NO_SPEECH_LIMIT = 0.1  # real speech scores close to 0, on a scale up to 1
 SENTENCE_ENDS = (".", "?", "!", "\u0964")  # the last one ends sentences in Hindi
 
 # Called with (side, seconds done, seconds in total).
@@ -28,6 +42,15 @@ class Word(TypedDict):
     word: str
     start: float
     end: float
+
+
+class Segment(TypedDict):
+    """A phrase as Whisper returns it, with how likely it is that nobody spoke."""
+
+    text: str
+    no_speech_prob: float
+    compression_ratio: float
+    words: list[Word]
 
 
 def transcribe_call(settings: Settings, call: Call, on_progress: Progress) -> list[Utterance]:
@@ -50,9 +73,20 @@ def _transcribe_side(
         on_progress(speaker, offset, total)
         if wav.is_silent(chunk):
             continue
-        for start, text in group_words(_request_words(settings, chunk)):
-            yield Utterance(offset + start, speaker, text)
+        yield from transcribe_piece(settings, speaker, offset, chunk)
     on_progress(speaker, total, total)
+
+
+def transcribe_piece(
+    settings: Settings,
+    speaker: Speaker,
+    offset: float,
+    piece: wav.Samples,
+    timeout: float = 1800,
+) -> list[Utterance]:
+    """Transcribe one piece of a recording that starts `offset` seconds into it."""
+    words = request_words(settings, piece, timeout)
+    return [Utterance(offset + start, speaker, text) for start, text in group_words(words)]
 
 
 def split_audio(samples: wav.Samples) -> Iterator[tuple[int, wav.Samples]]:
@@ -75,27 +109,42 @@ def split_audio(samples: wav.Samples) -> Iterator[tuple[int, wav.Samples]]:
     yield start, samples[start:]
 
 
-def _request_words(settings: Settings, chunk: wav.Samples) -> list[Word]:
+def request_words(settings: Settings, chunk: wav.Samples, timeout: float = 1800) -> list[Word]:
     """Send one chunk to Whisper and return its words with their times."""
     form = {
         "model": settings.speech_model,
         "response_format": "verbose_json",
         "vad_filter": "true",  # skip parts without speech
-        "timestamp_granularities[]": "word",
+        "timestamp_granularities[]": ["word", "segment"],
     }
     if settings.language:
         form["language"] = settings.language
-    if settings.vocabulary:
-        form["hotwords"] = settings.vocabulary  # makes Whisper favour these words
     response = requests.post(
         f"{settings.speech_url}/v1/audio/transcriptions",
         data=form,
-        files={"file": ("audio.wav", wav.encode(chunk), "audio/wav")},
-        timeout=1800,
+        files={"file": ("audio.wav", wav.encode(wav.raise_volume(chunk)), "audio/wav")},
+        timeout=timeout,
     )
     response.raise_for_status()
-    words: list[Word] = response.json()["words"] or []
-    return words
+    segments: list[Segment] = response.json()["segments"] or []
+    return [word for s in segments if not is_invented(s) for word in s["words"]]
+
+
+def is_invented(segment: Segment) -> bool:
+    """Whether Whisper wrote this although nobody said it.
+
+    Either it is a stock phrase where Whisper hears no speech, or a loop: in a silence it
+    can repeat what came before, squeezed into one moment. Each needs two signs, since people
+    do say "thank you", and also "yeah yeah yeah yeah".
+    """
+    text = segment["text"].lower().strip(" .,!?")
+    is_stock_phrase = text in SUBTITLE_PHRASES or text.startswith("subtitles by ")
+    if is_stock_phrase and segment["no_speech_prob"] >= NO_SPEECH_LIMIT:
+        return True
+    words = segment["words"]
+    if not words or segment["compression_ratio"] <= REPEATING_LIMIT:
+        return False
+    return len(words) > FASTEST_SPEECH * (words[-1]["end"] - words[0]["start"])
 
 
 def group_words(words: Iterable[Word]) -> Iterator[tuple[float, str]]:
