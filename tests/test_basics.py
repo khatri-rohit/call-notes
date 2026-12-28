@@ -68,9 +68,7 @@ def test_audio_is_cut_in_the_quiet_part_and_nothing_is_lost() -> None:
 def test_transcript_is_in_time_order() -> None:
     """Sorting lines from both sides must give the conversation as it happened."""
     lines = [Utterance(9, Speaker.ME, "yes"), Utterance(6, Speaker.THEM, "friday?")]
-    assert (
-        format_transcript(sorted(lines)) == "[00:06] Them: friday?\n[00:09] Me: yes\n"
-    )
+    assert format_transcript(sorted(lines)) == "[00:06] Them: friday?\n[00:09] Me: yes\n"
 
 
 def test_recordings_keep_their_file_names(tmp_path: Path) -> None:
@@ -113,12 +111,15 @@ def test_new_user_without_env_uses_the_windows_folder(tmp_path: Path) -> None:
     assert needs_setup(tmp_path, env)
 
 
+def test_window_switch_is_not_a_setting(tmp_path: Path) -> None:
+    """CALLNOTES_WINDOW chooses the trial React page; it is not a setting."""
+    load_settings(tmp_path, {"CALLNOTES_WINDOW": "web"})
+
+
 def test_env_file_beats_defaults_and_variables_beat_env_file(tmp_path: Path) -> None:
     """Only CALLNOTES_ variables count, so an unrelated LANGUAGE cannot interfere."""
     (tmp_path / ".env").write_text("SPEECH_PORT=9000\nLANGUAGE=hi\n", encoding="utf-8")
-    settings = load_settings(
-        tmp_path, {"CALLNOTES_SPEECH_PORT": "9001", "LANGUAGE": "en"}
-    )
+    settings = load_settings(tmp_path, {"CALLNOTES_SPEECH_PORT": "9001", "LANGUAGE": "en"})
     assert (settings.speech_port, settings.language) == (9001, "hi")
 
 
@@ -208,14 +209,10 @@ def test_only_stock_phrases_without_speech_are_dropped(
     ("ratio", "seconds", "invented"),
     [(14.6, 0.1, True), (14.6, 2.0, False), (1.4, 0.1, False)],
 )
-def test_loop_in_a_silence_is_dropped(
-    ratio: float, seconds: float, invented: bool
-) -> None:
+def test_loop_in_a_silence_is_dropped(ratio: float, seconds: float, invented: bool) -> None:
     """Whisper repeated a sentence seven times within half a second. Somebody who really
     repeats a word needs time for it."""
-    words = [
-        word(f" {n}", 5 + n * seconds / 4, 5 + (n + 1) * seconds / 4) for n in range(4)
-    ]
+    words = [word(f" {n}", 5 + n * seconds / 4, 5 + (n + 1) * seconds / 4) for n in range(4)]
     segment: Segment = {
         "text": "yeah yeah yeah yeah",
         "no_speech_prob": 0.0,
@@ -289,13 +286,9 @@ def test_program_inside_an_app_is_not_recorded_instead(
     """call-notes was started in Cursor's terminal and recorded itself for a whole call."""
     voice, terminal, other = (40, 10, 1), (os.getpid(), 21, 20, 10, 1), (30, 25, 10, 1)
     assert follow_sound(10, [terminal, voice]) == 10
-    assert (
-        follow_sound(10, [other, voice]) == 10
-    )  # its own voice wins over deeper sound
+    assert follow_sound(10, [other, voice]) == 10  # its own voice wins over deeper sound
     assert follow_sound(10, [terminal]) == 10  # never this program, even if alone
-    assert (
-        follow_sound(10, [other]) == 25
-    )  # deeper sound still counts when it is all there is
+    assert follow_sound(10, [other]) == 25  # deeper sound still counts when it is all there is
 
 
 def test_restarted_app_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
