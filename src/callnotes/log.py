@@ -6,6 +6,7 @@ to ask for when something went wrong on someone else's PC.
 
 import logging
 import logging.handlers
+import traceback
 from pathlib import Path
 
 from callnotes.models import CallNotesError
@@ -33,6 +34,14 @@ def start(folder: Path) -> logging.Logger:
 def problem(logger: logging.Logger, where: str, error: BaseException) -> None:
     """Record why something failed, with the type of the error and its text."""
     logger.error("%s: %s: %s", where, type(error).__name__, error)
+
+
+def unexpected(logger: logging.Logger, where: str, error: BaseException) -> None:
+    """Record a fault in the program by its type and place. Its text is left out, because
+    nobody knows what it holds, and it could be words from a call."""
+    frames = traceback.extract_tb(error.__traceback__)
+    place = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
+    logger.error("%s: %s at %s", where, type(error).__name__, place)
 
 
 def unreadable(logger: logging.Logger, where: str, error: BaseException) -> str:

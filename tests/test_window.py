@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from callnotes import audio, live, log, pipeline, report, wav, window
+from callnotes.choices import apps_to_offer
 from callnotes.config import Settings, load_settings
 from callnotes.desktop import CallWatcher
 from callnotes.improver import Improver
@@ -33,6 +34,7 @@ from callnotes.models import (
     Utterance,
     requote,
 )
+from callnotes.offer import Area, place
 from callnotes.session import Idle, InCall, describe
 from callnotes.store import Store
 from callnotes.view import Data, day, unheard
@@ -107,9 +109,7 @@ def test_problem_is_an_answer_and_not_a_crash(api: Api) -> None:
     assert api.call_state() == {"call": None}
 
 
-def test_request_is_impossible_during_a_call(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_request_is_impossible_during_a_call(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """InCall has no way to ask, so nothing that is said in a call can become a command."""
     assert not hasattr(InCall, "ask") and not hasattr(InCall, "listen")
     monkeypatch.setattr(api, "_state", object.__new__(InCall))
@@ -181,7 +181,7 @@ def test_window_loads_nothing_from_the_internet() -> None:
 
 
 def test_each_call_is_offered_once() -> None:
-    """A browser that uses the microphone is no call app, and a recorded call needs no offer."""
+    """Only the chosen app counts, and a recorded call needs no offer."""
     watcher = CallWatcher()
     steps: list[tuple[set[str], bool, str | None]] = [
         ({"chrome"}, False, None),
@@ -192,7 +192,40 @@ def test_each_call_is_offered_once() -> None:
         ({"Cliq"}, False, None),
     ]
     for using, is_recording, expected in steps:
-        assert watcher.new_call(using, is_recording=is_recording) == expected
+        offered = using & {"Cliq"}
+        assert watcher.new_call(using, offered, is_recording=is_recording) == expected
+
+
+def test_choosing_the_app_of_a_running_call_makes_no_offer() -> None:
+    """The user is in the window at that moment, with Start in front of them."""
+    watcher = CallWatcher()
+    assert watcher.new_call({"Zoom"}, set(), is_recording=False) is None
+    assert watcher.new_call({"Zoom"}, {"Zoom"}, is_recording=False) is None
+
+
+@pytest.mark.parametrize(
+    ("remembered", "setting", "expected"),
+    [
+        ("Cliq", "", {"Cliq"}),
+        ("Cliq", "zoom", {"Cliq"}),  # the last choice wins over the setting
+        ("chrome", "", {"chrome"}),  # chosen, although it is no call app
+        ("Slack", "", set()),  # another app than the ones in a call
+        (None, "zoom.exe", {"Zoom"}),
+        (None, "", {"Cliq", "Zoom"}),  # nothing was ever chosen
+        ("", "zoom", {"Cliq", "Zoom"}),  # every sound was chosen
+    ],
+)
+def test_only_the_chosen_app_is_offered(
+    remembered: str | None, setting: str, expected: set[str]
+) -> None:
+    """Other apps can use the microphone without a question about notes."""
+    assert apps_to_offer(remembered, setting, {"Cliq", "Zoom", "chrome"}) == expected
+
+
+def test_offer_is_at_the_top_centre_of_any_screen() -> None:
+    """Also on a second screen to the left, and when Windows draws everything larger."""
+    assert place(Area(0, 0, 2560, 1392), 1) == Area(1060, 24, 440, 132)
+    assert place(Area(-1920, 0, 1920, 1040), 1.5) == Area(-1290, 36, 660, 198)
 
 
 def test_day_is_short_and_clear() -> None:
@@ -221,9 +254,7 @@ def test_full_pass_keeps_touched_notes_without_repeating_them() -> None:
         (Quote(0.6, ME, "I will send the pricing texts by Tuesday"),),
     )
     other = Note(NoteId("i2"), Point("New"))
-    merged = pipeline._merge(
-        (mine, Note(NoteId("i5"), Point("old"))), (again, other), lines
-    )
+    merged = pipeline._merge((mine, Note(NoteId("i5"), Point("old"))), (again, other), lines)
     assert [(n.id, n.content.text) for n in merged] == [
         ("i1", "Send text"),
         ("i2", "New"),
@@ -239,9 +270,9 @@ def test_silent_side_is_said_plainly() -> None:
     page = Page(NAME, call=CallInfo("Cursor", None, 40))
     few = [Utterance(0, THEM, "Yeah,"), Utterance(2, ME, "Yes, that is a long story.")]
     assert unheard(page, few).startswith("Almost nothing was heard from Cursor.")
-    assert "microphone" in unheard(
+    assert "microphone" in unheard(page, []) and "Nothing was heard from Cursor" in unheard(
         page, []
-    ) and "Nothing was heard from Cursor" in unheard(page, [])
+    )
     both = [*few, Utterance(5, THEM, "This is what we built so far.")]
     assert unheard(page, both) == ""
     # Listening to a talk without saying a word is fine when there are notes.
@@ -334,9 +365,7 @@ def test_full_pass_runs_once_at_a_time(
     assert emitted[0]["id"] == NAME and not improver.is_running(NAME)
 
 
-def test_full_pass_hides_the_inner_error(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """A path or address in the exception must not reach the window."""
 
     def fail(*_args: Any) -> None:
@@ -345,17 +374,11 @@ def test_full_pass_hides_the_inner_error(
 
     monkeypatch.setattr(pipeline, "write_notes", fail)
     sent: list[Data] = []
-    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(
-        NAME, "Cursor"
-    )
-    assert (
-        sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
-    )
+    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
+    assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
 
 
-def test_log_holds_problems_and_nothing_of_the_call(
-    settings: Settings, tmp_path: Path
-) -> None:
+def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path: Path) -> None:
     """Support asks for this file, so it must name the error and never the words spoken."""
     logger = log.start(tmp_path / "logs")
     log.problem(logger, "Looking for a call", OSError("device gone"))

@@ -15,7 +15,7 @@ function drawPage() {
         const about = {
             unfinished: p.has_audio
                 ? "This recording has no notes yet."
-                : "This recording was interrupted. It has no usable sound.",
+                : "Nothing was recorded. There is no sound in this call.",
             damaged: "This page cannot be read. Its files are still there.",
             text: "",
         }[p.state];

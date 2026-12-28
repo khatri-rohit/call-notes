@@ -66,11 +66,11 @@ def record(args: argparse.Namespace, settings: Settings) -> None:
     print("Press ENTER when the call ends.\n")
     events: queue.Queue[session.Event] = queue.Queue()
     call_state = session.Idle(settings).start(
-        session.Picked(app_name, sources.plain_name(them), me.name), events.put
+        session.Picked(app_name, sources.plain_name(them), me.name),
+        events.put,
+        with_notes=args.live,
     )
     try:
-        if args.live:
-            call_state.follow(events.put)
         _show_meters(call_state, args.seconds, events)
         call = call_state.call
         silent = {side for side, track in call_state.tracks.items() if track.was_silent}

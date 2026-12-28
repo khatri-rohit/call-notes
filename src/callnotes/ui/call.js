@@ -90,27 +90,34 @@ function fold(talk) {
 }
 
 /* ---------- while the call runs ---------- */
+/* These two only ask. Python answers with a "call" event, also when the small dialog or a
+   failure started or ended the call, and followCall() then draws what is true. */
 async function startCall() {
-  if (s.call) return showCall();
   const b = $('#start');
   if (b) { b.disabled = true; b.textContent = 'Starting'; }
-  const a = await api('start_call');
-  if (a?.call) showCall(a); else if (b) { b.disabled = false; b.textContent = 'Start'; }
-}
-async function showCall(answer) {
-  const a = answer ?? await api('call_state');
-  if (!a?.call) return;
-  const isNew = !s.call;
-  s.call = {app: a.call.app, begun: Date.now() - a.call.seconds * 1000};
-  if (isNew) Object.assign(s, {trouble: '', caption: null, stage: ''});
-  if (!s.start) await loadStart();
-  openPage(a.page);
+  if (!await api('start_call') && b) { b.disabled = false; b.textContent = 'Start'; }
 }
 async function endCall() {
   $('#end').disabled = true;
-  const a = await api('end_call');
-  if (!a) { const e = $('#end'); if (e) e.disabled = false; return; }
+  if (!await api('end_call')) { const e = $('#end'); if (e) e.disabled = false; }
+}
+async function followCall(problem) {
+  if (problem) toast(problem, 9000);
+  const a = await api('call_state');
+  if (!a) return;
+  if (a.call) return showCall(a);
+  const ended = s.call, wasOpen = isLive();
+  if (!ended) return;
   s.call = null;
+  if (!wasOpen) return s.view === 'start' ? openStart() : undefined;
+  const page = await api('open', ended.id);
+  return page ? openPage(page.page) : openStart();
+}
+async function showCall(a) {
+  const isNew = s.call?.id !== a.page.id;
+  s.call = {id: a.page.id, app: a.call.app, begun: Date.now() - a.call.seconds * 1000};
+  if (isNew) Object.assign(s, {trouble: '', caption: null, stage: ''});
+  if (!s.start) await loadStart();
   openPage(a.page);
 }
 const isAtEnd = () => main.scrollHeight - main.scrollTop - main.clientHeight < 160;

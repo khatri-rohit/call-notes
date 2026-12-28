@@ -4,6 +4,7 @@ Requests exist only while no call is running, so nothing that is said in a call 
 command. Only the window uses this. The command line does one thing at a time anyway.
 """
 
+import shutil
 import threading
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -68,9 +69,13 @@ class Idle:
         """Be ready for a call or a request."""
         self._settings = settings
 
-    def start(self, picked: Picked, on_event: Callable[[Event], None]) -> "InCall":
-        """Record a new call. Events arrive on other threads."""
-        return InCall(self._settings, picked, on_event)
+    def start(
+        self, picked: Picked, on_event: Callable[[Event], None], *, with_notes: bool = True
+    ) -> "InCall":
+        """Record a new call, with live lines and notes unless told otherwise. It either
+        records when this returns, or fails and leaves nothing behind. Events arrive on
+        other threads."""
+        return InCall(self._settings, picked, on_event, with_notes=with_notes)
 
     def ask(self, page: PageId, request: str, target: BlockId | None) -> Page:
         """Carry out a request on a page, and save it."""
@@ -86,10 +91,16 @@ class Idle:
 
 
 class InCall:
-    """A call is being recorded, with live lines and notes."""
+    """A call is being recorded, with live lines and notes. Without those, the notes come
+    from the full pass after the call."""
 
     def __init__(
-        self, settings: Settings, picked: Picked, on_event: Callable[[Event], None]
+        self,
+        settings: Settings,
+        picked: Picked,
+        on_event: Callable[[Event], None],
+        *,
+        with_notes: bool,
     ) -> None:
         """Start to record. If anything fails, everything is closed again."""
         self._settings = settings
@@ -97,6 +108,9 @@ class InCall:
         self._on_event = on_event
         self.picked = picked
         self.call = storage.new_call(settings)
+        self._stopping = threading.Lock()
+        self._opened: ExitStack | None = None
+        self._live: live.Live | None = None
         with ExitStack() as opened:
             opened.enter_context(storage.recording_lock(settings))
             system = opened.enter_context(sources.open_audio())
@@ -112,8 +126,10 @@ class InCall:
                 raise CallNotesError("No speaker found to record.")
             self._recorder = audio.Recorder(system, me, them, self.call, self._on_change)
             opened.enter_context(self._recorder)
-            self._opened: ExitStack | None = None
-        self._stopping = threading.Lock()
+            if with_notes:
+                self._live = opened.enter_context(self._follow(opened))
+            # Everything works, so it stays open until stop() instead of closing here.
+            self._opened = opened.pop_all()
 
     @property
     def page(self) -> PageId:
@@ -130,16 +146,26 @@ class InCall:
         """What is recorded on each side, with its level and whether it was silent."""
         return self._recorder.tracks
 
-    def follow(self, on_event: Callable[[Event], None]) -> None:
-        """Make lines and notes while the call runs. Without this, only the recording is
-        made, and the notes come from the full pass after the call."""
-        self._live = live.Live(
-            self._settings, self.call, self.picked.app, lambda: self._recorder.elapsed, on_event
-        )
-        self._live.__enter__()
-        opened = self._opened
-        assert opened is not None  # a call that is being followed is not stopped
-        opened.callback(self._live.__exit__, None, None, None)
+    @property
+    def saved_seconds(self) -> dict[Speaker, float]:
+        """How much of each side is on disk. 0 means that nothing was recorded."""
+        return {side: storage.seconds_saved(self.call.audio(side)) for side in Speaker}
+
+    def _follow(self, opened: ExitStack) -> live.Live:
+        """Prepare the lines and notes of this recording. A recording that has only just
+        begun is deleted if that fails."""
+        try:
+            return live.Live(
+                self._settings,
+                self.call,
+                self.picked.app,
+                lambda: self._recorder.elapsed,
+                self._on_event,
+            )
+        except Exception:
+            opened.close()
+            shutil.rmtree(self.call.folder)
+            raise
 
     def switch(self, picked: Picked) -> None:
         """Record something else from now on, in the same files."""
@@ -153,6 +179,8 @@ class InCall:
 
     def change(self, edit: Callable[[Page], Page]) -> Page:
         """Change the page during the call, such as ticking a task."""
+        if self._live is None:
+            raise CallNotesError("The notes of this call are made after it ends.")
         return self._live.change(edit)
 
     def stop(self) -> Idle:

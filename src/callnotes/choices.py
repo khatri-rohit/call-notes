@@ -93,6 +93,17 @@ def choose_app(
     return Choice("", Reason.EVERYTHING)
 
 
+def apps_to_offer(remembered: str | None, setting: str, using: set[str]) -> set[str]:
+    """Which of the apps that use a microphone are worth an offer to take notes: only the
+    chosen one. Without a choice, or with every sound chosen, any known call app."""
+    if remembered:
+        return {name for name in using if name.lower() == remembered.lower()}
+    if remembered is None and setting:
+        wanted = setting.lower().removesuffix(".exe")
+        return {name for name in using if wanted in name.lower()}
+    return {name for name in using if name.lower() in CALL_APPS}
+
+
 def find_call_app(running: Sequence[App], in_call: set[str]) -> str:
     """Find an open call app, the one that uses a microphone first. "" if there is none."""
     names = [app.name for app in running if app.name.lower() in CALL_APPS]

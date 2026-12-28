@@ -14,7 +14,7 @@ from callnotes.choices import Choice
 from callnotes.codec import page_to_data
 from callnotes.models import Lines, Page, Speaker, Task
 from callnotes.sources import DeviceNames
-from callnotes.storage import NAME_FORMAT, STAMP_LENGTH
+from callnotes.storage import NAME_FORMAT, STAMP_LENGTH, Call, seconds_saved
 from callnotes.store import Kind, PageInfo, Store
 
 Data = dict[str, Any]
@@ -30,7 +30,7 @@ def page_view(store: Store, info: PageInfo, *, is_live: bool = False) -> Data:
         "heading": day_and_time(info.id),
         "when": "",
         "text": "",
-        "has_audio": all(folder.audio(speaker).exists() for speaker in Speaker),
+        "has_audio": has_sound(folder),
         "is_live": is_live,
         "can_undo": store.can_undo(info.id),
     }
@@ -65,6 +65,12 @@ def page_view(store: Store, info: PageInfo, *, is_live: bool = False) -> Data:
         "unheard": "" if is_live else unheard(page, lines),
         "changes": [asdict(change) for change in store.load_changes(page.id)],
     }
+
+
+def has_sound(folder: Call) -> bool:
+    """Whether notes can be made from this recording. Files without any sound do not count."""
+    files = [folder.audio(speaker) for speaker in Speaker]
+    return all(file.exists() for file in files) and any(map(seconds_saved, files))
 
 
 def unheard(page: Page, lines: Lines) -> str:

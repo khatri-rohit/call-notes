@@ -66,6 +66,9 @@ def _safe(
             return {"error": "Windows could not read or write a file. Try again."}
         except comtypes.COMError:
             return {"error": "Windows reported a problem with the sound device."}
+        except Exception as e:  # a fault in the program, which must leave a trace
+            log.unexpected(logging.getLogger("callnotes"), method.__name__, e)
+            return {"error": "That did not work. The log file has the details."}
 
     return call
 
@@ -135,10 +138,13 @@ class Api:
     # --- a call
 
     @_safe
-    def start_call(self) -> Data:
-        """Record a call with what is chosen."""
-        self._on_audio(self._start_call)
-        return self.call_state()
+    def start_call(self, app: object = None) -> Data:
+        """Record a call with what is chosen, or with this app. If a call is recorded
+        already, that one goes on. Either way the window is told to show it."""
+        name = None if app is None else _text(app)
+        self._on_audio(lambda: self._start_call(name))
+        self._announce()
+        return {}
 
     @_safe
     def call_state(self) -> Data:
@@ -161,12 +167,9 @@ class Api:
     @_safe
     def end_call(self) -> Data:
         """End the call, and improve its notes from the full recording in the background."""
-        ended = self._on_audio(self._end_call)
-        if ended is None:
+        if not self._finish_call():
             return {"error": "No call is running."}
-        with suppress(CallNotesError):  # the recording is gone; the notes still open
-            self._improver.queue(ended.page, ended.picked.app)
-        return self._describe(ended.page)
+        return {}
 
     # --- a page
 
@@ -348,6 +351,11 @@ class Api:
 
     # --- for the program itself, not for the window
 
+    def apps_to_offer(self, using: set[str]) -> set[str]:
+        """Which of the apps that use a microphone are the chosen one."""
+        remembered = choices.load(self._settings)
+        return choices.apps_to_offer(remembered.app, self._settings.app, using)
+
     def is_in_call(self) -> bool:
         """Whether a call is being recorded."""
         return isinstance(self._state, InCall)
@@ -409,13 +417,23 @@ class Api:
                 choices.save(self._settings, old)
                 raise
 
-    def _start_call(self) -> None:
-        """Begin to record, with live lines and notes."""
+    def _start_call(self, app: str | None) -> None:
+        """Begin to record, with live lines and notes, unless a call is recorded already."""
+        if isinstance(self._state, InCall):
+            return
+        if app is not None:
+            self._choose("app", app)
         if self._speech:
             self._speech.cancel()
             self._speech = None
-        self._state = self._idle().start(self._picked(), self._on_call_event)
-        self._state.follow(self._on_call_event)
+        # If this fails there is still no call, so the next start can work.
+        self._state = self._state.start(self._picked(), self._on_call_event)
+        logging.getLogger("callnotes").info("Call started: %s", self._state.page)
+
+    def _announce(self, problem: str = "") -> None:
+        """Tell the window that a call began or ended, and why if it was not the user. The
+        window then asks for call_state, so it always shows what is true."""
+        self._emit({"type": "call", "problem": problem})
 
     def _end_call(self) -> InCall | None:
         """End the call, if there is one, and return what it was."""
@@ -423,16 +441,20 @@ class Api:
         if not isinstance(state, InCall):
             return None
         self._state = state.stop()
+        saved = ", ".join(f"{side} {time:.1f} s" for side, time in state.saved_seconds.items())
+        logging.getLogger("callnotes").info("Call ended: %s, saved %s", state.page, saved)
         return state
 
-    def _end_after_failure(self) -> None:
-        """End a call whose recording failed, as end_call does, and tell the window."""
+    def _finish_call(self, problem: str = "") -> bool:
+        """End the call, improve its notes in the background, and tell the window. Returns
+        whether there was a call."""
         ended = self._on_audio(self._end_call)
         if ended is None:
-            return
-        with suppress(CallNotesError):
+            return False
+        with suppress(CallNotesError):  # the recording is gone; the notes still open
             self._improver.queue(ended.page, ended.picked.app)
-        self._emit({"type": "call_ended"})
+        self._announce(problem)
+        return True
 
     def _on_call_event(self, event: session.Event) -> None:
         """Tell the window what happened in the call."""
@@ -459,8 +481,7 @@ class Api:
             case audio.Silent():
                 self._emit({"type": "trouble", "text": describe(event), "is_lasting": True})
             case audio.Failed():
-                self._emit({"type": "trouble", "text": describe(event), "is_lasting": True})
-                self._end_after_failure()
+                self._finish_call(describe(event))
             case audio.HeardAgain():
                 self._emit({"type": "trouble", "text": "", "is_lasting": True})
             case audio.Switched():

@@ -118,10 +118,10 @@ def delete_audio(call: Call) -> None:
 
 def call_info(folder: Call, app: str = "") -> CallInfo:
     """Describe a recording from its folder name and the length of its audio."""
-    return CallInfo(app, folder.started, max(_seconds(folder.audio(s)) for s in Speaker))
+    return CallInfo(app, folder.started, max(seconds_saved(folder.audio(s)) for s in Speaker))
 
 
-def _seconds(path: Path) -> float:
+def seconds_saved(path: Path) -> float:
     """Return the length of a recording, or 0 if it is missing or was cut off."""
     try:
         with wave.open(str(path), "rb") as reader:

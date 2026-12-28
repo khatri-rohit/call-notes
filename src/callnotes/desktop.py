@@ -1,9 +1,8 @@
-"""The program around the window: the icon near the clock, a shortcut, and the offer to take
-notes when a call begins. Closing the window leaves the icon, so that the offer can appear.
+"""The program around the window: the icon near the clock, a shortcut, and the watch for calls
+to offer notes for. Closing the window leaves the icon, so that the offer can appear.
 """
 
 import ctypes
-import json
 import logging
 import threading
 from collections.abc import Callable
@@ -17,6 +16,7 @@ import webview
 from callnotes import apps, log
 from callnotes.config import load_settings
 from callnotes.models import CallNotesError
+from callnotes.offer import Offer
 from callnotes.storage import LOGS
 from callnotes.window import UI, Api, Events
 
@@ -31,53 +31,22 @@ _YES = 6
 _YES_NO_QUESTION_ON_TOP = 0x4 | 0x20 | 0x40000 | 0x100  # "No" is chosen at first
 _ERROR_ON_TOP = 0x10 | 0x40000
 _RESTORE = 9
-OFFER_SIZE = (420, 156)
-
-_OFFER_PAGE = """<!DOCTYPE html><meta charset="utf-8"><style>
-:root { color-scheme: light dark }
-body { margin: 0; padding: 20px 24px; overflow: hidden; background: light-dark(#fff, #161615);
-  color: light-dark(#111110, #f1f0ec); font: 500 19px/1.4 "Segoe UI", sans-serif }
-p { margin: 0 0 14px } button { font: inherit; font-size: 16px; border: 0; cursor: pointer;
-  color: inherit; background: none; padding: 8px 0; margin-right: 22px }
-#yes { background: #ffe63b; color: #111; padding: 8px 18px; border-radius: 6px }
-</style><p id="text"></p><button id="yes">Start notes</button><button id="no">Not now</button>
-<script>document.getElementById('text').textContent = NAME + ' is in a call. Start notes?';
-document.getElementById('yes').onclick = () => pywebview.api.accept();
-document.getElementById('no').onclick = () => pywebview.api.dismiss();</script>"""
 
 
 class CallWatcher:
-    """Notices when a known call app begins to use the microphone. Each call counts once."""
+    """Notices when an app begins to use the microphone. Each call counts once."""
 
     def __init__(self) -> None:
         """Nothing is known yet."""
         self._known: set[str] = set()
 
-    def new_call(self, using_microphone: set[str], *, is_recording: bool) -> str | None:
-        """Return the app whose call just began. A call that is or was recorded is known, so
-        it is not offered again when only the notes were ended."""
-        in_call = {name for name in using_microphone if name.lower() in apps.CALL_APPS}
-        new = in_call - self._known
-        self._known = in_call
+    def new_call(self, using: set[str], offered: set[str], *, is_recording: bool) -> str | None:
+        """Return the app whose call just began, if it is one to offer. A call that is or was
+        recorded is known, so it is not offered again when only the notes were ended. So is
+        one that began before its app was chosen."""
+        new = (using - self._known) & offered
+        self._known = set(using)
         return min(new) if new and not is_recording else None
-
-
-class _Offer:
-    """The buttons of the small window that offers to take notes."""
-
-    def __init__(self, on_accept: Callable[[], None], on_close: Callable[[], None]) -> None:
-        """Prepare what each button does."""
-        self._on_accept = on_accept
-        self._on_close = on_close
-
-    def accept(self) -> None:
-        """Start to record."""
-        self._on_close()
-        self._on_accept()
-
-    def dismiss(self) -> None:
-        """Leave this call alone."""
-        self._on_close()
 
 
 class Desktop:
@@ -90,7 +59,7 @@ class Desktop:
         self._log = logger
         self._is_quitting = threading.Event()
         self._icon: Any = None
-        self._offer: Any = None
+        self._offer = Offer(self._accept_offer)
         self._shortcut_thread = 0
         window = webview.create_window(
             TITLE,
@@ -155,6 +124,7 @@ class Desktop:
         if self._api.is_in_call() and not _confirm_end():
             return
         self._is_quitting.set()
+        self._offer.close()
         if self._icon:
             self._on_window(self._hide_icon)
         self._window.destroy()
@@ -170,6 +140,8 @@ class Desktop:
             threading.Thread(target=self._end_and_hide, daemon=True).start()
             return False
         if self._icon is None:
+            self._is_quitting.set()
+            self._offer.close()  # an open offer would keep the program running
             return True
         self._window.hide()
         return False
@@ -177,7 +149,6 @@ class Desktop:
     def _end_and_hide(self) -> None:
         """End the call, whose notes are finished while the window is closed."""
         self._api.end_call()
-        self._window.evaluate_js("s.call = null; openStart()")
         if self._icon is None:
             self._is_quitting.set()
             self._window.destroy()
@@ -225,7 +196,7 @@ class Desktop:
         threading.Thread(target=work, daemon=True).start()
 
     def _watch_calls(self) -> None:
-        """Offer to take notes when a call begins."""
+        """Offer to take notes when a call begins in the chosen app."""
         watcher = CallWatcher()
         was_recording = False
         with apps.windows_audio():
@@ -235,47 +206,24 @@ class Desktop:
                 except (OSError, comtypes.COMError) as e:
                     log.problem(self._log, "Looking for a call", e)
                     continue  # a device just changed
+                offered = self._api.apps_to_offer(using)
                 is_recording = self._api.is_in_call()
-                name = watcher.new_call(using, is_recording=is_recording or was_recording)
+                name = watcher.new_call(
+                    using, offered, is_recording=is_recording or was_recording
+                )
                 was_recording = is_recording
                 if name:
-                    self._close_offer()
-                    self._show_offer(name)
-                elif self._offer and not any(n.lower() in apps.CALL_APPS for n in using):
-                    self._close_offer()
+                    self._log.info("Offered to take notes")
+                    self._offer.show(name)
+                elif is_recording or not offered:
+                    self._offer.close()
 
-    def _show_offer(self, name: str) -> None:
-        """Open the small window above all others, without taking the keyboard."""
-
-        def accept() -> None:
-            """Record this app, in the window."""
-            answer = self._api.choose("app", name)
-            self.show()
-            if "error" not in answer:
-                self._events.send({"type": "start_call"})
-
-        width, height = OFFER_SIZE
-        screen = webview.screens[0]
-        self._offer = webview.create_window(
-            f"{TITLE}: a call",
-            html=_OFFER_PAGE.replace("NAME", json.dumps(name).replace("<", "\\u003c")),
-            js_api=_Offer(accept, self._close_offer),
-            width=width,
-            height=height,
-            x=screen.x + screen.width - width - 24,
-            y=screen.y + screen.height - height - 72,
-            on_top=True,
-            frameless=True,
-            easy_drag=False,
-            focus=False,
-        )
-
-    def _close_offer(self) -> None:
-        """Close the small window, if it is open."""
-        offer, self._offer = self._offer, None
-        if offer:
-            with suppress(Exception):  # the user may have closed it already
-                offer.destroy()
+    def _accept_offer(self, app: str) -> None:
+        """Record this app, and show the window. The window hears about the call by itself."""
+        answer = self._api.start_call(app)
+        if "error" in answer:
+            self._events.send({"type": "problem", "text": answer["error"]})
+        self.show()
 
     def _watch_shortcut(self) -> None:
         """Open the window when the shortcut is pressed anywhere in Windows."""

@@ -100,8 +100,7 @@ class Stream:
                 self._on_audio(np.full(shape, self._devices.loudness[name], np.int16).tobytes())
 
 
-@pytest.fixture
-def devices(monkeypatch: pytest.MonkeyPatch) -> Devices:
+def pretend_devices(monkeypatch: pytest.MonkeyPatch) -> Devices:
     """Replace everything that would ask Windows."""
     pretended = Devices()
     monkeypatch.setattr(audio, "open_stream", pretended.open)
@@ -111,6 +110,12 @@ def devices(monkeypatch: pytest.MonkeyPatch) -> Devices:
     monkeypatch.setattr(audio, "windows_audio", nullcontext)
     monkeypatch.setattr(audio, "CHECK_SECONDS", 0.05)
     return pretended
+
+
+@pytest.fixture
+def devices(monkeypatch: pytest.MonkeyPatch) -> Devices:
+    """Pretended devices for one test."""
+    return pretend_devices(monkeypatch)
 
 
 def level_at(call: Call, speaker: Speaker, second: float) -> int:

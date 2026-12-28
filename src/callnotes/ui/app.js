@@ -22,7 +22,7 @@ const s = {
     pages: [],
     search: "",
     page: null, // the open page, as Python describes it
-    call: null, // {app, begun} while a call is recorded
+    call: null, // {id, app, begun} while a call is recorded, as Python says
     talk: false, // the conversation instead of the notes
     open: null, // the note whose Why? is open
     fresh: new Set(), // notes that were just marked
@@ -168,7 +168,9 @@ function receive(event) {
             }
             return;
         case "improved":
-            if (event.problem) toast(event.problem, 9000);
+            // Why the call ended may still be shown, and must not be lost.
+            if (event.problem)
+                toast(`${$("#toast").textContent} ${event.problem}`.trim(), 9000);
             if (
                 isOpen &&
                 !s.busy &&
@@ -183,10 +185,10 @@ function receive(event) {
             }
             if (s.view === "start") loadPages().then(drawPast);
             return;
-        case "start_call":
-            return startCall();
-        case "call_ended":
-            return showCall();
+        case "call":
+            return followCall(event.problem);
+        case "problem":
+            return toast(event.text, 9000);
     }
 }
 
@@ -206,7 +208,7 @@ addEventListener("click", async (e) => {
                 ? openStart()
                 : toast("End the call first");
         case "to-call":
-            return showCall();
+            return followCall();
         case "using":
             return using(!$("#now"));
         case "end":

@@ -85,7 +85,8 @@ After **End call**, the notes are made again from the full recording. Then you c
 - go back with **Undo** or Ctrl + Z.
 
 **New page** is the same without a call. Closing the window leaves an icon near the clock. From
-there, call-notes offers to take notes when a call app such as Cliq begins to use your microphone.
+there, call-notes offers to take notes when the app you chose begins to use your microphone. If you
+never chose one, or chose all sound, any known call app counts. The offer stays above other windows.
 Ctrl + Alt + N opens the window. To quit, click the icon with the right mouse button. A recording
 starts only when you say so.
 
@@ -347,7 +348,8 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `view.py`          | Pages as plain data for the window                                  |
 | `improver.py`      | Runs the full pass of a finished call, one at a time                |
 | `window.py`, `ui/` | What the window can ask for, and the window's page                  |
-| `desktop.py`       | The window itself, its icon, the shortcut and the offer             |
+| `desktop.py`       | The window itself, its icon, the shortcut and the watch for calls   |
+| `offer.py`         | The small window that offers to take notes when a call begins       |
 | `cli.py`           | The commands, and everything printed on screen                      |
 
 ### Check your changes
