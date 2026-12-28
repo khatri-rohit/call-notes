@@ -310,3 +310,15 @@ def test_app_and_speaker_cannot_be_combined() -> None:
     """Both say who "Them" is, so giving both is a mistake."""
     with pytest.raises(SystemExit):
         build_parser().parse_args(["record", "--app", "cliq", "--speaker", "3"])
+
+
+@pytest.mark.parametrize("name", ["SUMMARY_PROVIDER", "SUMMARY_LANGUAGE", "DATA_DIR"])
+def test_settings_that_would_stop_the_next_start_are_not_saved(
+    tmp_path: Path, name: str
+) -> None:
+    """The window could not be opened to correct them."""
+    environment = {"APPDATA": str(tmp_path / "a"), "LOCALAPPDATA": str(tmp_path / "l")}
+    save_profile({"YOUR_NAME": "Sam"}, root=tmp_path, environment=environment)
+    with pytest.raises(CallNotesError, match=name):
+        save_profile({"YOUR_NAME": "Asha", name: ""}, root=tmp_path, environment=environment)
+    assert load_settings(tmp_path, environment).your_name == "Sam"

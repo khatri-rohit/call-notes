@@ -453,3 +453,19 @@ def test_settings_page_hides_the_key(api: Api) -> None:
     view = api.settings_page()
     assert view["has_api_key"] is False
     assert "hush" not in json.dumps(view)
+
+
+def test_scripts_of_the_window_do_not_replace_each_other() -> None:
+    """They share one global scope. A second function of the same name wins without an error,
+    which once drew "undefined" instead of three settings."""
+    names = [
+        name
+        for script in UI.glob("*.js")
+        for name in re.findall(
+            r"^(?:async )?(?:function|const|let) (\w+)",
+            script.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    ]
+    assert len(names) > 50
+    assert {name for name in names if names.count(name) > 1} == set()

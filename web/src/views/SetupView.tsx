@@ -140,7 +140,7 @@ export function SetupView() {
   return (
     <>
       <h1>{esc(now.title)}</h1>
-      <form id="setup" className="form">
+      <form key={step} id="setup" className="form">
         {now.body}
         <div className="go">
           <button type="button" className="btn" id="setup-next">

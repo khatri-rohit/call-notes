@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { api } from "../lib/api";
+import { keyValue, settingsValues } from "../lib/settings";
 import { esc } from "../lib/utils";
 import type { SettingsJson } from "../vite-env.d";
 
@@ -31,25 +32,7 @@ export function SettingsView() {
   const locked = (name: string) => c.locked?.includes(name) ?? false;
 
   const saveNow = async () => {
-    const g = (id: string) =>
-      (document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null)
-        ?.value ?? "";
-    const keyEl = document.getElementById("SUMMARY_API_KEY") as HTMLInputElement | null;
-    const key =
-      keyEl && !locked("SUMMARY_API_KEY") && !keyEl.disabled ? keyEl.value : null;
-    const values = {
-      YOUR_NAME: g("YOUR_NAME"),
-      SUMMARY_LANGUAGE: g("SUMMARY_LANGUAGE"),
-      VOCABULARY: g("VOCABULARY"),
-      SUMMARY_PROVIDER: g("SUMMARY_PROVIDER"),
-      SUMMARY_URL: g("SUMMARY_URL"),
-      SUMMARY_MODEL: g("SUMMARY_MODEL"),
-      LANGUAGE: g("LANGUAGE"),
-      SPEECH_DEVICE: g("SPEECH_DEVICE"),
-      KEEP_AUDIO: g("KEEP_AUDIO"),
-      DATA_DIR: g("DATA_DIR"),
-    };
-    const a = await api("save_settings", toast, values, key);
+    const a = await api("save_settings", toast, settingsValues(), keyValue());
     if (!a) return;
     patch({ settings: a as SettingsJson });
     if (a.applied === "next") toast("Saved. This call keeps the old settings.");

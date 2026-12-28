@@ -313,7 +313,8 @@ addEventListener("click", async (e) => {
             return openSettings();
         case "setup-next":
             return s.setupStep < 2
-                ? saveNow().then(() => {
+                ? saveNow().then((saved) => {
+                      if (!saved) return;
                       s.setupStep += 1;
                       draw();
                   })

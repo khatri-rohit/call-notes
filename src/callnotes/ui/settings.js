@@ -16,7 +16,7 @@ function field(name, label, value, extra = "") {
     <input id="${esc(name)}" value="${esc(value)}" ${freeze ? "disabled" : ""} ${extra}></label>`;
 }
 
-function pick(name, label, value, options) {
+function dropdown(name, label, value, options) {
     const freeze = locked(name);
     return `<label>${esc(label)}${freeze ? ' <span class="soft">Set in .env</span>' : ""}
     <select id="${esc(name)}" ${freeze ? "disabled" : ""}>${options
@@ -24,26 +24,31 @@ function pick(name, label, value, options) {
         .join("")}</select></label>`;
 }
 
+const SETTINGS = [
+    "YOUR_NAME",
+    "SUMMARY_LANGUAGE",
+    "VOCABULARY",
+    "SUMMARY_PROVIDER",
+    "SUMMARY_URL",
+    "SUMMARY_MODEL",
+    "LANGUAGE",
+    "SPEECH_DEVICE",
+    "KEEP_AUDIO",
+    "DATA_DIR",
+];
+
+/* Only what this page shows and may change. The first start shows a few at a time, and a
+   blank for each of the others would replace what is saved. */
 function settingsValues() {
-    const g = (id) => $(`#${id}`)?.value ?? "";
-    return {
-        YOUR_NAME: g("YOUR_NAME"),
-        SUMMARY_LANGUAGE: g("SUMMARY_LANGUAGE"),
-        VOCABULARY: g("VOCABULARY"),
-        SUMMARY_PROVIDER: g("SUMMARY_PROVIDER"),
-        SUMMARY_URL: g("SUMMARY_URL"),
-        SUMMARY_MODEL: g("SUMMARY_MODEL"),
-        LANGUAGE: g("LANGUAGE"),
-        SPEECH_DEVICE: g("SPEECH_DEVICE"),
-        KEEP_AUDIO: g("KEEP_AUDIO"),
-        DATA_DIR: g("DATA_DIR"),
-    };
+    const shown = SETTINGS.map((id) => $(`#${id}`)).filter(
+        (el) => el && !el.disabled,
+    );
+    return Object.fromEntries(shown.map((el) => [el.id, el.value]));
 }
 
+/* Blank means "leave the saved key alone", because the field never shows it. */
 function keyValue() {
-    const el = $("#SUMMARY_API_KEY");
-    if (!el || locked("SUMMARY_API_KEY") || el.disabled) return null;
-    return el.value;
+    return $("#SUMMARY_API_KEY")?.value || null;
 }
 
 async function saveNow() {
@@ -83,7 +88,7 @@ function drawSetup() {
         },
         {
             title: "Who writes the notes",
-            body: `${pick("SUMMARY_PROVIDER", "Notes", c.summary_provider, [
+            body: `${dropdown("SUMMARY_PROVIDER", "Notes", c.summary_provider, [
                 ["ollama", "Ollama on this PC"],
                 ["openai", "A provider with an API key"],
                 ["none", "Nobody for now"],
@@ -97,7 +102,7 @@ function drawSetup() {
         {
             title: "Speech",
             body: `<p class="soft">${c.speech_ready ? "Docker is running and speech to text answers." : "Start Docker Desktop, then come back. You can skip this and start a call later."}</p>
-        ${pick("SPEECH_DEVICE", "Use", c.speech_device, [
+        ${dropdown("SPEECH_DEVICE", "Use", c.speech_device, [
             ["cuda", "Graphics card (faster)"],
             ["cpu", "Processor (works anywhere)"],
         ])}
@@ -123,7 +128,7 @@ function drawSettings() {
     ${field("SUMMARY_LANGUAGE", "Language of the notes", c.summary_language)}
     ${field("VOCABULARY", "Words that are often misheard, separated by commas", c.vocabulary)}
     <h2>Notes</h2>
-    ${pick("SUMMARY_PROVIDER", "Who writes them", c.summary_provider, [
+    ${dropdown("SUMMARY_PROVIDER", "Who writes them", c.summary_provider, [
         ["ollama", "Ollama on this PC"],
         ["openai", "A provider with an API key"],
         ["none", "Nobody for now"],
@@ -135,13 +140,13 @@ function drawSettings() {
     <p><button id="test-notes" class="quiet" type="button">Test</button> <span class="soft" id="test-out"></span></p>
     <h2>Speech</h2>
     ${field("LANGUAGE", "Spoken language, such as en or hi. Blank = detect", c.language)}
-    ${pick("SPEECH_DEVICE", "Use", c.speech_device, [
+    ${dropdown("SPEECH_DEVICE", "Use", c.speech_device, [
         ["cuda", "Graphics card (faster)"],
         ["cpu", "Processor (works anywhere)"],
     ])}
     <p class="soft">${c.speech_ready ? "Docker is running." : "Start Docker Desktop for speech to text."}</p>
     <h2>Recordings</h2>
-    ${pick("KEEP_AUDIO", "Keep the audio", c.keep_audio, [
+    ${dropdown("KEEP_AUDIO", "Keep the audio", c.keep_audio, [
         ["yes", "Yes, so notes can be redone"],
         ["no", "No, delete it after notes"],
     ])}
@@ -166,7 +171,7 @@ async function openSetup() {
 }
 
 async function finishSetup() {
-    await saveNow();
+    if (!(await saveNow())) return;
     s.view = "start";
     await openStart();
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useApp } from "../context/AppContext";
+import { keyValue, settingsValues } from "../lib/settings";
 import { api } from "../lib/api";
 import type { PageJson, SettingsJson } from "../vite-env.d";
 
@@ -52,30 +53,12 @@ export function useGlobalHandlers() {
         case "setup-next": {
           const c = state.settings;
           if (!c) return;
-          const g = (id: string) =>
-            (document.getElementById(id) as HTMLInputElement | null)?.value ?? "";
-          const keyEl = document.getElementById("SUMMARY_API_KEY") as HTMLInputElement | null;
-          const locked = c.locked?.includes("SUMMARY_API_KEY");
-          const key = keyEl && !locked ? keyEl.value : null;
-          const values = {
-            YOUR_NAME: g("YOUR_NAME"),
-            SUMMARY_LANGUAGE: g("SUMMARY_LANGUAGE"),
-            VOCABULARY: g("VOCABULARY"),
-            SUMMARY_PROVIDER: g("SUMMARY_PROVIDER"),
-            SUMMARY_URL: g("SUMMARY_URL"),
-            SUMMARY_MODEL: g("SUMMARY_MODEL"),
-            LANGUAGE: g("LANGUAGE"),
-            SPEECH_DEVICE: g("SPEECH_DEVICE"),
-            KEEP_AUDIO: g("KEEP_AUDIO"),
-            DATA_DIR: g("DATA_DIR"),
-          };
+          const a = await api("save_settings", toast, settingsValues(), keyValue());
+          if (!a) return;
           if (state.setupStep < 2) {
-            const a = await api("save_settings", toast, values, key);
-            if (a) patch({ settings: a as SettingsJson, setupStep: state.setupStep + 1 });
+            patch({ settings: a as SettingsJson, setupStep: state.setupStep + 1 });
           } else {
-            const a = await api("save_settings", toast, values, key);
-            if (a) patch({ settings: a as SettingsJson });
-            patch({ view: "start" });
+            patch({ settings: a as SettingsJson, view: "start" });
             await openStart();
           }
           return;

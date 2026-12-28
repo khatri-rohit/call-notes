@@ -88,11 +88,15 @@ class Settings:
 
 
 def load_settings(
-    root: Path = PROJECT_ROOT, environment: Mapping[str, str] = os.environ
+    root: Path = PROJECT_ROOT,
+    environment: Mapping[str, str] = os.environ,
+    profile: Mapping[str, str] | None = None,
 ) -> Settings:
-    """Combine all sources and check every value. DATA_DIR is relative to the project."""
+    """Combine all sources and check every value. DATA_DIR is relative to the project.
+    A profile that is given is used instead of the saved one."""
     defaults = read_env_file(PROJECT_ROOT / ".env.example")
-    profile = _read_profile(environment)
+    if profile is None:
+        profile = _read_profile(environment)
     env_file = root / ".env"
     chosen = read_env_file(env_file) if env_file.exists() else {}
     overrides = {
@@ -104,7 +108,7 @@ def load_settings(
         similar = get_close_matches(name, defaults, n=1)
         hint = f"Did you mean {similar[0]}?" if similar else "See .env.example."
         raise CallNotesError(f"There is no setting called {name}. {hint}")
-    values = defaults | profile | chosen | overrides
+    values = {**defaults, **profile, **chosen, **overrides}
     uses_machine = environment is os.environ
     api_key = values["SUMMARY_API_KEY"]
     if uses_machine and not api_key:
@@ -154,7 +158,8 @@ def save_profile(
     root: Path = PROJECT_ROOT,
     environment: Mapping[str, str] = os.environ,
 ) -> None:
-    """Write what the window changed. Names that are set in .env are refused."""
+    """Write what the window changed. Names that are set in .env are refused, and so are
+    values with which the app could not start again."""
     locked = locked_names(root)
     for name in changes:
         if name not in PROFILE_KEYS:
@@ -166,6 +171,7 @@ def save_profile(
     path = _profile_path(environment)
     if path is None:
         raise CallNotesError("Windows did not say where to save settings.")
+    load_settings(root, environment, _read_profile(environment) | dict(changes))
     path.parent.mkdir(parents=True, exist_ok=True)
     current = _read_profile_file(path)
     current.update(changes)
@@ -198,7 +204,7 @@ def _data_dir(
     overrides: Mapping[str, str],
 ) -> Path:
     """Resolve DATA_DIR. A new user without .env keeps files in the Windows profile."""
-    chosen = values["DATA_DIR"]
+    chosen = _required(values, "DATA_DIR")
     path = Path(chosen).expanduser()
     if path.is_absolute() or has_env or "DATA_DIR" in profile or "DATA_DIR" in overrides:
         return (path if path.is_absolute() else root / path).resolve()
