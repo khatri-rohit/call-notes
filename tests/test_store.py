@@ -41,7 +41,11 @@ PAGE = Page(
     them="Asha",
     call=CallInfo("Cliq", datetime(2026, 1, 5, 10, 15), 61.5),
     notes=(
-        Note(NoteId("i1"), Task("Send text", Speaker.ME, "Wed", "Tue", True), (QUOTE, QUOTE)),
+        Note(
+            NoteId("i1"),
+            Task("Send text", Speaker.ME, "Wed", "Tue", True),
+            (QUOTE, QUOTE),
+        ),
         Note(NoteId("i2"), Decision("Launch on 27 January"), (QUOTE,), is_mine=True),
         Note(NoteId("i3"), Question("Who writes help pages?", is_answered=True)),
         Note(NoteId("i4"), Point("Testing takes a week")),
@@ -131,7 +135,9 @@ def test_note_from_phase_1_opens_and_is_kept_when_changed(store: Store) -> None:
 
     assert store.save(titled(page, "new")).revision == 4
     assert not call.note.exists()
-    assert json.loads((call.history / "0003.json").read_text(encoding="utf-8")) == OLD_NOTE
+    assert (
+        json.loads((call.history / "0003.json").read_text(encoding="utf-8")) == OLD_NOTE
+    )
     assert store.undo(NAME).notes == page.notes
 
 
@@ -139,7 +145,9 @@ def test_every_kind_of_existing_recording_is_listed(store: Store) -> None:
     """Newest first. An interrupted recording shows up, an empty folder does not."""
     text = "# Call notes\n\nWe agreed.\n\n## Transcript\n```\n[00:01] Me: hi\n```\n"
     old_call(store, "2026-01-01_000000", {"me.wav": ""})
-    old_call(store, "2026-01-02_000000", {"notes.md": text, "me.wav": "", "them.wav": ""})
+    old_call(
+        store, "2026-01-02_000000", {"notes.md": text, "me.wav": "", "them.wav": ""}
+    )
     old_call(store, "2026-01-03_000000", {"note.json": json.dumps(OLD_NOTE)})
     old_call(store, "2026-01-04_000000", {"page.json": "{broken"})
     old_call(store, "2026-01-06_000000", {})
@@ -151,8 +159,12 @@ def test_every_kind_of_existing_recording_is_listed(store: Store) -> None:
         store.load(PageId("2026-01-02_000000"))
 
 
-@pytest.mark.parametrize("change", [{"version": 9}, {"notes": 5}, {"notes": [{"id": "x"}]}])
-def test_unreadable_page_is_one_clear_error(store: Store, change: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    "change", [{"version": 9}, {"notes": 5}, {"notes": [{"id": "x"}]}]
+)
+def test_unreadable_page_is_one_clear_error(
+    store: Store, change: dict[str, Any]
+) -> None:
     """A file from a newer version, or a broken one, must name the file."""
     store.save(PAGE)
     path = store.folder(NAME).page_data
@@ -165,7 +177,11 @@ def test_unreadable_page_is_one_clear_error(store: Store, change: dict[str, Any]
 def test_search_looks_in_titles_notes_and_conversations(store: Store) -> None:
     """Every word must be there, in any place and in any letter case."""
     store.save(PAGE)
-    old_call(store, "2026-01-02_000000", {"notes.md": "Budget", "transcript.txt": "Me: March"})
+    old_call(
+        store,
+        "2026-01-02_000000",
+        {"notes.md": "Budget", "transcript.txt": "Me: March"},
+    )
     for search, name in (
         ("WEBSITE launch", NAME),
         ("help testing", NAME),
@@ -229,7 +245,9 @@ def test_lines_keep_their_exact_times(store: Store) -> None:
     assert store.load_lines(NAME) == lines
 
 
-def test_delete_uses_the_recycle_bin(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_delete_uses_the_recycle_bin(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Only this page's own folder may go, never one outside the data folder."""
     deleted: list[Path] = []
     monkeypatch.setattr(store_module, "recycle", deleted.append)

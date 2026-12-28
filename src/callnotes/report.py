@@ -51,7 +51,9 @@ def when(page: Page) -> str:
         return ""
     started = page.call.started
     app = f" in {page.call.app}" if page.call.app else ""
-    return f"Call on {started:%A}, {started.day} {started:%B %Y} at {started:%H:%M}{app}"
+    return (
+        f"Call on {started:%A}, {started.day} {started:%B %Y} at {started:%H:%M}{app}"
+    )
 
 
 def headings(them: str) -> list[str]:
@@ -91,7 +93,9 @@ def pass_summary(before: Notes, after: Notes) -> str:
     """Say what the full recording changed, or blank if nothing did."""
     known = {note.id: note.content for note in before}
     added = sum(1 for note in after if note.id not in known)
-    corrected = sum(1 for note in after if note.id in known and known[note.id] != note.content)
+    corrected = sum(
+        1 for note in after if note.id in known and known[note.id] != note.content
+    )
     parts = []
     if added:
         parts.append(f"added {added} note" + ("s" if added != 1 else ""))
@@ -128,13 +132,21 @@ def opening(page: Page) -> list[tuple[str, bool]]:
     if decision:
         pieces += [(decision.text.rstrip("."), True), (". ", False)]
     task = next(
-        (c for c in contents if isinstance(c, Task) and c.owner is Speaker.ME and not c.done),
+        (
+            c
+            for c in contents
+            if isinstance(c, Task) and c.owner is Speaker.ME and not c.done
+        ),
         None,
     )
     if task:
-        pieces.append((f"Your next step is to {_lower_first(task.text.rstrip('.'))}", False))
+        pieces.append(
+            (f"Your next step is to {_lower_first(task.text.rstrip('.'))}", False)
+        )
         if task.deadline:
-            has_time_word = task.deadline.lower().startswith(tuple(f"{w} " for w in TIME_WORDS))
+            has_time_word = task.deadline.lower().startswith(
+                tuple(f"{w} " for w in TIME_WORDS)
+            )
             pieces += [(" " if has_time_word else " by ", False), (task.deadline, True)]
         pieces.append((".", False))
     else:
@@ -153,7 +165,9 @@ def format_notes(page: Page) -> str:
         parts.append(when(page))
     parts.append("".join(text for text, _ in opening(page)))
     for name, notes in grouped_notes(page):
-        parts.append(f"## {name}\n" + "\n".join(f"- {_format_note(note)}" for note in notes))
+        parts.append(
+            f"## {name}\n" + "\n".join(f"- {_format_note(note)}" for note in notes)
+        )
     parts += [block_text(block) for block in page.blocks]
     return "\n\n".join(part for part in parts if part) + "\n"
 

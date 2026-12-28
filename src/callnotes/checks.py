@@ -35,7 +35,9 @@ SIGNUP = (
     "email and check again"
 )
 REVENUE = "draw a chart of our revenue this year"
-PLANS = "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
+PLANS = (
+    "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
+)
 FOLLOW_UP = "Write the follow-up message"
 
 STEPS = {
@@ -63,7 +65,9 @@ def check_model(settings: Settings) -> dict[str, dict[str, bool]]:
 def judge_details(notes: Notes) -> dict[str, bool]:
     """Check that nothing important was left out."""
     return {
-        "The exception for deliveries is there": _mentions(notes, "shipping", "deliver"),
+        "The exception for deliveries is there": _mentions(
+            notes, "shipping", "deliver"
+        ),
         "The order of priority is there": _mentions(notes, "chart", "page"),
         "The limit of the export is there": _mentions(notes, "export"),
         "The difference to the old tool is there": _mentions(notes, "differ"),
@@ -89,7 +93,8 @@ def judge_finished(notes: Notes) -> dict[str, bool]:
 def _mentions(notes: Notes, *words: str, kind: type[object] = object) -> bool:
     """Whether one note of this kind contains all these words."""
     return any(
-        isinstance(note.content, kind) and all(w in note.content.text.lower() for w in words)
+        isinstance(note.content, kind)
+        and all(w in note.content.text.lower() for w in words)
         for note in notes
     )
 
@@ -100,7 +105,9 @@ def check_requests(settings: Settings) -> dict[str, bool]:
     call = Page(PageId("check"), them="Asha", call=CallInfo("", None, 0))
     flow = create_block(settings, empty, [], SIGNUP)
     try:
-        changed: Block | None = change_block(settings, flow, "add a payment step after login")
+        changed: Block | None = change_block(
+            settings, flow, "add a payment step after login"
+        )
     except CallNotesError:
         changed = None
     plans = create_block(settings, empty, [], PLANS)
@@ -116,12 +123,15 @@ def check_requests(settings: Settings) -> dict[str, bool]:
         "A change adds one box and keeps the others": (
             len(new) == len(old) + 1 and old.items() <= new.items()
         ),
-        "A table has every plan": isinstance(plans, TableBlock) and len(plans.rows) == 2,
+        "A table has every plan": isinstance(plans, TableBlock)
+        and len(plans.rows) == 2,
         "Missing numbers are not invented": isinstance(
             create_block(settings, empty, [], REVENUE), TextBlock
         ),
         "A message is a text with what was agreed": (
-            isinstance(message, TextBlock) and message.is_message and "27" in message.text
+            isinstance(message, TextBlock)
+            and message.is_message
+            and "27" in message.text
         ),
     }
 
@@ -159,15 +169,18 @@ def judge(notes: Notes) -> dict[str, bool]:
             len(pricing) == 1 and "wednesday" in pricing[0].deadline.lower()
         ),
         "The keyword list is their task": any(
-            task.owner is Speaker.THEM and "keyword" in task.text.lower() for task in tasks
+            task.owner is Speaker.THEM and "keyword" in task.text.lower()
+            for task in tasks
         ),
         "The launch date is a decision": "27" in decisions,
-        "The rejected date is not": "20th" not in decisions and "20 jan" not in decisions,
+        "The rejected date is not": "20th" not in decisions
+        and "20 jan" not in decisions,
         "The unanswered question is open": any(
             isinstance(content, Question)
             and not content.is_answered
             and "help" in content.text.lower()
             for content in contents
         ),
-        "Every note has its exact words": bool(notes) and all(note.quotes for note in notes),
+        "Every note has its exact words": bool(notes)
+        and all(note.quotes for note in notes),
     }

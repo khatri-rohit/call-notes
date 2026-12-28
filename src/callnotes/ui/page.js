@@ -29,7 +29,10 @@ function drawPage() {
     const meta = p.is_call
         ? `${isLive() ? "" : `${p.title ? esc(p.when) : ""}${p.length ? `${p.title ? ", " : ""}${esc(p.length)}, ` : p.title ? ", " : ""}`}with <span data-edit="them" ${edit} aria-label="Name of the other person">${esc(p.them)}</span>${p.app ? ` on ${esc(p.app)}` : ""}`
         : esc(p.when);
-    const changed = !isLive() && s.pass ? `<p class="soft pass">${esc(s.pass)} <button class="quiet" id="show-pass">Show</button></p>` : "";
+    const changed =
+        !isLive() && s.pass
+            ? `<p class="soft pass">${esc(s.pass)} <button class="quiet" id="show-pass">Show</button></p>`
+            : "";
     root.innerHTML = `<h1 data-edit="title" ${edit} aria-label="Title">${esc(isLive() ? "Your call" : title)}</h1><p class="meta">${meta}</p>${changed}${p.is_call ? `<div id="body">${callBody()}</div>` : ""}<div id="blocks">${s.talk ? "" : p.blocks.map(shell).join("")}</div>${isLive() || s.talk ? "" : foot()}`;
     if (!s.talk) p.blocks.forEach(paint);
 }
@@ -192,7 +195,9 @@ function hearAsked(event) {
         if ($("#say")) $("#say").value = text;
         return;
     }
-    s.changed = event.changed ? { id: event.changed, old: target ? old : null } : null;
+    s.changed = event.changed
+        ? { id: event.changed, old: target ? old : null }
+        : null;
     const y = main.scrollTop;
     s.page = event.page;
     s.talk = false;

@@ -60,7 +60,7 @@ def replies(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> list[str]:
     """Let the model give these answers in turn. Returns what it was sent."""
     waiting, sent = list(answers), list[str]()
 
-    def answer(_: Settings, _prompt: str, text: str, _schema: Any) -> str:
+    def answer(_: Settings, _prompt: str, text: str, _schema: Any, **_kw: Any) -> str:
         """Give the next answer."""
         sent.append(text)
         reply = waiting.pop(0)
@@ -70,7 +70,9 @@ def replies(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> list[str]:
     return sent
 
 
-@pytest.mark.parametrize("block", [FLOW, TABLE, CHART, MESSAGE, TextBlock(B1, "a", "T")])
+@pytest.mark.parametrize(
+    "block", [FLOW, TABLE, CHART, MESSAGE, TextBlock(B1, "a", "T")]
+)
 def test_block_survives_the_way_to_the_model_and_back(block: Block) -> None:
     """A change must not lose anything. Places of boxes are kept by the app itself."""
     back = ask.read_block(B1, json.loads(json.dumps(ask.block_to_data(block))))
@@ -153,12 +155,16 @@ def test_touched_notes_become_mine_and_others_do_not() -> None:
     notes = (Note(NoteId("i1"), Task("Send it", Speaker.ME, "Friday", "Monday")),)
     page = Page(PageId("p"), notes=(*notes, Note(NoteId("i2"), Point("x"))))
     assert edit.rewrite(page, NoteId("i1"), " Send  it ") == page
-    changed = edit.set_deadline(edit.tick(page, NoteId("i1"), True), NoteId("i1"), "Sunday")
+    changed = edit.set_deadline(
+        edit.tick(page, NoteId("i1"), True), NoteId("i1"), "Sunday"
+    )
     first, second = changed.notes
     assert first.is_mine and not second.is_mine
     assert first.content == Task("Send it", Speaker.ME, "Sunday", "", done=True)
     assert len(edit.rewrite(page, NoteId("i2"), "").notes) == 1
-    assert edit.add_note(page, "new").notes[-1] == Note(NoteId("i3"), Point("new"), (), True)
+    assert edit.add_note(page, "new").notes[-1] == Note(
+        NoteId("i3"), Point("new"), (), True
+    )
 
 
 def test_a_mark_keeps_the_spoken_line() -> None:
@@ -173,7 +179,10 @@ def test_a_mark_keeps_the_spoken_line() -> None:
 def test_a_note_typed_while_the_model_thinks_does_not_drop_its_note() -> None:
     """Both keep a place. The model's colliding id is rewritten."""
     now = (Note(NoteId("i1"), Point("mine"), is_mine=True),)
-    made = (Note(NoteId("i1"), Point("from the model")), Note(NoteId("i2"), Point("other")))
+    made = (
+        Note(NoteId("i1"), Point("from the model")),
+        Note(NoteId("i2"), Point("other")),
+    )
     joined = edit.take_model_notes(now, made)
     assert [n.id for n in joined] == ["i1", "i3", "i2"]
     assert joined[0].content.text == "mine" and joined[0].is_mine
@@ -187,6 +196,9 @@ def test_new_block_gets_a_free_id() -> None:
 
 def test_blocks_as_text() -> None:
     """A copied diagram must still make sense in a chat."""
-    assert block_text(FLOW) == "## Signup\n- Visit -> Confirmed?\n- Confirmed? -> Log in (Yes)"
+    assert (
+        block_text(FLOW)
+        == "## Signup\n- Visit -> Confirmed?\n- Confirmed? -> Log in (Yes)"
+    )
     assert "| Free | $0 |" in block_text(TABLE)
     assert "- June: 2" in block_text(CHART)

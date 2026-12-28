@@ -66,7 +66,9 @@ class Improver:
 
         def show(event: pipeline.Event) -> None:
             """Say how far it is."""
-            self._emit({"type": "progress", "id": page, "text": pipeline.stage_text(event)})
+            self._emit(
+                {"type": "progress", "id": page, "text": pipeline.stage_text(event)}
+            )
 
         problem = ""
         summary = ""
@@ -85,7 +87,9 @@ class Improver:
                 summary = report.pass_summary(before, written.notes)
                 known = {note.id: note.content for note in before}
                 changed = [
-                    note.id for note in written.notes if known.get(note.id) != note.content
+                    note.id
+                    for note in written.notes
+                    if known.get(note.id) != note.content
                 ]
         except CallNotesError as e:
             problem = f"The notes could not be improved. Your recording is safe. {e}"

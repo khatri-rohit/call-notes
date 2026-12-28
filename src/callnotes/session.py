@@ -70,7 +70,11 @@ class Idle:
         self._settings = settings
 
     def start(
-        self, picked: Picked, on_event: Callable[[Event], None], *, with_notes: bool = True
+        self,
+        picked: Picked,
+        on_event: Callable[[Event], None],
+        *,
+        with_notes: bool = True,
     ) -> "InCall":
         """Record a new call, with live lines and notes unless told otherwise. It either
         records when this returns, or fails and leaves nothing behind. Events arrive on
@@ -85,7 +89,9 @@ class Idle:
         before = store.load(page)
         block = ask(self._settings, before, store.load_lines(page), request, target)
         # The page may have changed while the model was thinking.
-        return store.change(page, lambda now: put_block(now, block, is_new=target is None))
+        return store.change(
+            page, lambda now: put_block(now, block, is_new=target is None)
+        )
 
     def listen(self, microphone: str) -> "Speech":
         """Begin to listen to a spoken request."""
@@ -123,10 +129,14 @@ class InCall:
                 else sources.find_device(system, picked.speaker, speaker=True)
             )
             if not isinstance(me, sources.Microphone):
-                raise CallNotesError("No microphone found. Connect one, then start again.")
+                raise CallNotesError(
+                    "No microphone found. Connect one, then start again."
+                )
             if them is None or isinstance(them, sources.Microphone):
                 raise CallNotesError("No speaker found to record.")
-            self._recorder = audio.Recorder(system, me, them, self.call, self._on_change)
+            self._recorder = audio.Recorder(
+                system, me, them, self.call, self._on_change
+            )
             opened.enter_context(self._recorder)
             if with_notes:
                 self._live = opened.enter_context(self._follow(opened))
@@ -175,7 +185,9 @@ class InCall:
             self._recorder.switch_device(Speaker.ME, picked.microphone)
         if picked.app and picked.app != self.picked.app:
             self._recorder.switch_app(find_app(picked.app))
-        elif not picked.app and (self.picked.app or picked.speaker != self.picked.speaker):
+        elif not picked.app and (
+            self.picked.app or picked.speaker != self.picked.speaker
+        ):
             self._recorder.switch_device(Speaker.THEM, picked.speaker)
         self.picked = picked
 
@@ -187,7 +199,8 @@ class InCall:
 
     def stop(self) -> Idle:
         """End the call. The recording and everything so far are saved. Called from any
-        thread, also the one that noticed a failed recording; it ends the call only once."""
+        thread, also the one that noticed a failed recording; it ends the call only once.
+        """
         with self._stopping:
             opened, self._opened = self._opened, None
             if opened:
@@ -196,7 +209,8 @@ class InCall:
 
     def _on_change(self, event: audio.Event) -> None:
         """Keep a record of another device, and pass the event on. A recording that can no
-        longer be saved ends the call, so that nothing after it is believed to be recorded."""
+        longer be saved ends the call, so that nothing after it is believed to be recorded.
+        """
         if isinstance(event, audio.Switched):
             change = Change(round(self.elapsed, 1), describe(event))
             self._store.add_change(self.page, change)
@@ -221,7 +235,9 @@ class Speech:
             if source is None:
                 raise CallNotesError("No microphone found. You can type instead.")
             self._source = source
-            self._stream = sources.open_stream(system, source, self._parts.append, self._fail)
+            self._stream = sources.open_stream(
+                system, source, self._parts.append, self._fail
+            )
             opened.callback(self._stream.close)
             self._stream.start()
             self._opened = opened.pop_all()

@@ -56,7 +56,10 @@ async function saveNow() {
 }
 
 function leavesPc(c) {
-    if (c.SUMMARY_PROVIDER === "none" || $("#SUMMARY_PROVIDER")?.value === "none")
+    if (
+        c.SUMMARY_PROVIDER === "none" ||
+        $("#SUMMARY_PROVIDER")?.value === "none"
+    )
         return "Nothing leaves this PC.";
     const provider = $("#SUMMARY_PROVIDER")?.value || c.summary_provider;
     const model = $("#SUMMARY_MODEL")?.value || c.summary_model;
@@ -169,7 +172,11 @@ async function finishSetup() {
 }
 
 addEventListener("change", (e) => {
-    if (e.target.id === "SUMMARY_PROVIDER" || e.target.id === "SUMMARY_URL" || e.target.id === "SUMMARY_MODEL") {
+    if (
+        e.target.id === "SUMMARY_PROVIDER" ||
+        e.target.id === "SUMMARY_URL" ||
+        e.target.id === "SUMMARY_MODEL"
+    ) {
         const el = $("#leaves");
         if (el && s.settings) el.textContent = leavesPc(s.settings);
     }

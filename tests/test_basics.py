@@ -38,7 +38,11 @@ def test_silent_gap_is_filled_but_jitter_is_not() -> None:
 
 def test_pause_starts_a_new_line() -> None:
     """A reply from the other side fits into the pause, so the line must break there."""
-    words = [word(" move", 6.4, 7.0), word(" it", 7.0, 7.2), word(" agreed", 17.8, 19.0)]
+    words = [
+        word(" move", 6.4, 7.0),
+        word(" it", 7.0, 7.2),
+        word(" agreed", 17.8, 19.0),
+    ]
     assert list(group_words(words)) == [(6.4, "move it"), (17.8, "agreed")]
 
 
@@ -64,7 +68,9 @@ def test_audio_is_cut_in_the_quiet_part_and_nothing_is_lost() -> None:
 def test_transcript_is_in_time_order() -> None:
     """Sorting lines from both sides must give the conversation as it happened."""
     lines = [Utterance(9, Speaker.ME, "yes"), Utterance(6, Speaker.THEM, "friday?")]
-    assert format_transcript(sorted(lines)) == "[00:06] Them: friday?\n[00:09] Me: yes\n"
+    assert (
+        format_transcript(sorted(lines)) == "[00:06] Them: friday?\n[00:09] Me: yes\n"
+    )
 
 
 def test_recordings_keep_their_file_names(tmp_path: Path) -> None:
@@ -90,7 +96,7 @@ def test_profile_beats_defaults_and_env_beats_profile(
     """The window writes the profile; .env still wins for developers."""
     roam = tmp_path / "roam"
     env = {"APPDATA": str(roam), "CALLNOTES_DATA_DIR": str(tmp_path)}
-    save_profile({"YOUR_NAME": "Priya"}, environment=env)
+    save_profile({"YOUR_NAME": "Priya"}, root=tmp_path, environment=env)
     assert load_settings(tmp_path, env).your_name == "Priya"
     (tmp_path / ".env").write_text("YOUR_NAME=Sam\n", encoding="utf-8")
     assert load_settings(tmp_path, env).your_name == "Sam"
@@ -110,7 +116,9 @@ def test_new_user_without_env_uses_the_windows_folder(tmp_path: Path) -> None:
 def test_env_file_beats_defaults_and_variables_beat_env_file(tmp_path: Path) -> None:
     """Only CALLNOTES_ variables count, so an unrelated LANGUAGE cannot interfere."""
     (tmp_path / ".env").write_text("SPEECH_PORT=9000\nLANGUAGE=hi\n", encoding="utf-8")
-    settings = load_settings(tmp_path, {"CALLNOTES_SPEECH_PORT": "9001", "LANGUAGE": "en"})
+    settings = load_settings(
+        tmp_path, {"CALLNOTES_SPEECH_PORT": "9001", "LANGUAGE": "en"}
+    )
     assert (settings.speech_port, settings.language) == (9001, "hi")
 
 
@@ -197,12 +205,17 @@ def test_only_stock_phrases_without_speech_are_dropped(
 
 
 @pytest.mark.parametrize(
-    ("ratio", "seconds", "invented"), [(14.6, 0.1, True), (14.6, 2.0, False), (1.4, 0.1, False)]
+    ("ratio", "seconds", "invented"),
+    [(14.6, 0.1, True), (14.6, 2.0, False), (1.4, 0.1, False)],
 )
-def test_loop_in_a_silence_is_dropped(ratio: float, seconds: float, invented: bool) -> None:
+def test_loop_in_a_silence_is_dropped(
+    ratio: float, seconds: float, invented: bool
+) -> None:
     """Whisper repeated a sentence seven times within half a second. Somebody who really
     repeats a word needs time for it."""
-    words = [word(f" {n}", 5 + n * seconds / 4, 5 + (n + 1) * seconds / 4) for n in range(4)]
+    words = [
+        word(f" {n}", 5 + n * seconds / 4, 5 + (n + 1) * seconds / 4) for n in range(4)
+    ]
     segment: Segment = {
         "text": "yeah yeah yeah yeah",
         "no_speech_prob": 0.0,
@@ -270,13 +283,19 @@ def test_recording_follows_the_process_that_makes_sound(
     assert apps.process_to_record(CLIQ) == expected
 
 
-def test_program_inside_an_app_is_not_recorded_instead(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_program_inside_an_app_is_not_recorded_instead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """call-notes was started in Cursor's terminal and recorded itself for a whole call."""
     voice, terminal, other = (40, 10, 1), (os.getpid(), 21, 20, 10, 1), (30, 25, 10, 1)
     assert follow_sound(10, [terminal, voice]) == 10
-    assert follow_sound(10, [other, voice]) == 10  # its own voice wins over deeper sound
+    assert (
+        follow_sound(10, [other, voice]) == 10
+    )  # its own voice wins over deeper sound
     assert follow_sound(10, [terminal]) == 10  # never this program, even if alone
-    assert follow_sound(10, [other]) == 25  # deeper sound still counts when it is all there is
+    assert (
+        follow_sound(10, [other]) == 25
+    )  # deeper sound still counts when it is all there is
 
 
 def test_restarted_app_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -285,7 +304,9 @@ def test_restarted_app_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(apps, "_sound_sessions", dict)
     monkeypatch.setattr(apps, "_process_names", lambda: {30: "Cliq", 31: "Other"})
     monkeypatch.setattr(
-        apps, "_running_apps", lambda _, ids: [App("Cliq", process_id) for process_id in ids]
+        apps,
+        "_running_apps",
+        lambda _, ids: [App("Cliq", process_id) for process_id in ids],
     )
     assert apps.process_to_record(CLIQ) == 30
     monkeypatch.setattr(apps, "_process_names", dict)

@@ -134,7 +134,9 @@ def write_notes(
             lambda number, total: on_event(SummarizingPart(number, total)),
         )
     else:
-        result = Update(before.title, tuple(note for note in before.notes if note.is_mine))
+        result = Update(
+            before.title, tuple(note for note in before.notes if note.is_mine)
+        )
 
     # The page can be used meanwhile, so what was done to it since then is kept as well.
     def finish(now: Page) -> Page:
@@ -143,7 +145,9 @@ def write_notes(
         return replace(
             now,
             # Of a call without notes, the model can only say that there was nothing.
-            title=now.title if now.title_is_mine else result.title if result.notes else "",
+            title=(
+                now.title if now.title_is_mine else result.title if result.notes else ""
+            ),
             call=call,
             notes=_merge(now.notes, result.notes, lines),
             blocks=tuple(block for block in now.blocks if block.id != OLD_SUMMARY),
@@ -175,7 +179,11 @@ def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
     them. A live note keeps its id when the full pass found the same thing again."""
     mine = [note for note in now if note.is_mine]
     live = [note for note in now if not note.is_mine]
-    said = {(note.content.kind, quote) for note in mine for quote in _new_quotes(note, lines)}
+    said = {
+        (note.content.kind, quote)
+        for note in mine
+        for quote in _new_quotes(note, lines)
+    }
     texts = {note.content.text.casefold() for note in mine}
     merged = [replace(note, quotes=_new_quotes(note, lines)) for note in mine]
     used = [note.id for note in mine]
@@ -189,7 +197,10 @@ def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
         )
         if note.is_mine or is_repeated:
             continue
-        match = next((old for old in unused if _same_live(old, replace(note, quotes=quotes))), None)
+        match = next(
+            (old for old in unused if _same_live(old, replace(note, quotes=quotes))),
+            None,
+        )
         if match:
             unused.remove(match)
             merged.append(replace(note, id=match.id, quotes=quotes))

@@ -70,7 +70,9 @@ def set_deadline(page: Page, note: NoteId, deadline: str) -> Page:
 
 def add_note(page: Page, text: str) -> Page:
     """Add a note that the user typed during a call."""
-    new = Note(next_note_id(n.id for n in page.notes), Point(text.strip()), is_mine=True)
+    new = Note(
+        next_note_id(n.id for n in page.notes), Point(text.strip()), is_mine=True
+    )
     return replace(page, notes=(*page.notes, new))
 
 
@@ -89,14 +91,18 @@ def take_model_notes(now: Notes, made: Notes) -> Notes:
     """
     mine = {note.id: note for note in now if note.is_mine}
     used = [note.id for note in now]
+    taken = [note.id for note in (*now, *made)]
     kept: list[Note] = []
     for note in made:
         if note.id in mine:
             kept.append(mine.pop(note.id))
-            continue
-        if note.id in used:
-            note = replace(note, id=next_note_id(used))
+            if note.content == kept[-1].content:
+                continue
+            note = replace(note, id=next_note_id(taken))
+        elif note.id in used:
+            note = replace(note, id=next_note_id(taken))
         used.append(note.id)
+        taken.append(note.id)
         kept.append(note)
     return tuple(kept) + tuple(mine.values())
 
@@ -132,7 +138,9 @@ def find_block(page: Page, block: BlockId) -> Block:
 def replace_block(page: Page, block: Block) -> Page:
     """Put a changed block where the old one was."""
     find_block(page, block.id)
-    return replace(page, blocks=tuple(block if b.id == block.id else b for b in page.blocks))
+    return replace(
+        page, blocks=tuple(block if b.id == block.id else b for b in page.blocks)
+    )
 
 
 def put_block(page: Page, block: Block, *, is_new: bool) -> Page:
@@ -193,7 +201,9 @@ def _next_number(used: Iterable[str], prefix: str) -> int:
     return max(numbers, default=0) + 1
 
 
-def _change_note(page: Page, note: NoteId, change: Callable[[Content], Content]) -> Page:
+def _change_note(
+    page: Page, note: NoteId, change: Callable[[Content], Content]
+) -> Page:
     """Change one note and make it the user's. It stays the same if nothing changes."""
     notes = []
     for old in page.notes:
@@ -211,7 +221,9 @@ def _diagram(page: Page, block: BlockId) -> DiagramBlock:
     return found
 
 
-def _change_node(page: Page, block: BlockId, node: str, change: Callable[[Node], Node]) -> Page:
+def _change_node(
+    page: Page, block: BlockId, node: str, change: Callable[[Node], Node]
+) -> Page:
     """Change one box of a diagram."""
     old = _diagram(page, block)
     nodes = tuple(change(n) if n.id == node else n for n in old.nodes)

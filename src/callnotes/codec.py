@@ -69,14 +69,16 @@ def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
         title=data["title"],
         title_is_mine=data["title_is_mine"],
         them=data["them"],
-        call=CallInfo(
-            call["app"],
-            datetime.fromisoformat(started) if started else None,
-            call["seconds"],
-            call.get("is_final", True),
-        )
-        if call
-        else None,
+        call=(
+            CallInfo(
+                call["app"],
+                datetime.fromisoformat(started) if started else None,
+                call["seconds"],
+                call.get("is_final", True),
+            )
+            if call
+            else None
+        ),
         notes=tuple(_note(item) for item in data["notes"]),
         blocks=tuple(_block(item) for item in data["blocks"]),
         revision=int(data["revision"]),
@@ -86,7 +88,9 @@ def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
 def _note(item: dict[str, Any]) -> Note:
     """Read one note."""
     quotes = (Quote(q["at"], Speaker(q["speaker"]), q["text"]) for q in item["quotes"])
-    return Note(NoteId(item["id"]), _content(item["content"]), tuple(quotes), item["is_mine"])
+    return Note(
+        NoteId(item["id"]), _content(item["content"]), tuple(quotes), item["is_mine"]
+    )
 
 
 def _content(item: dict[str, Any]) -> Content:
@@ -122,12 +126,17 @@ def _block(item: dict[str, Any]) -> Block:
             rows = tuple(tuple(row) for row in item["rows"])
             return TableBlock(name, item["title"], tuple(item["columns"]), rows)
         case DiagramBlock.kind:
-            nodes = (Node(**node | {"kind": NodeKind(node["kind"])}) for node in item["nodes"])
+            nodes = (
+                Node(**node | {"kind": NodeKind(node["kind"])})
+                for node in item["nodes"]
+            )
             edges = (Edge(**edge) for edge in item["edges"])
             return DiagramBlock(name, item["title"], tuple(nodes), tuple(edges))
         case ChartBlock.kind:
             points = tuple(ChartPoint(**point) for point in item["points"])
-            return ChartBlock(name, item["title"], item["is_line"], item["unit"], points)
+            return ChartBlock(
+                name, item["title"], item["is_line"], item["unit"], points
+            )
         case unknown:
             raise ValueError(f"unknown kind of block {unknown}")
 
@@ -147,7 +156,9 @@ def _page_from_note(folder: Call, data: dict[str, Any]) -> Page:
     return Page(
         id=PageId(folder.name),
         call=call_info(folder),
-        notes=tuple(Note(NoteId(f"i{n}"), content) for n, content in enumerate(contents, 1)),
+        notes=tuple(
+            Note(NoteId(f"i{n}"), content) for n, content in enumerate(contents, 1)
+        ),
         blocks=(TextBlock(OLD_SUMMARY, summary),) if summary else (),
         revision=int(data["revision"]),
     )

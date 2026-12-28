@@ -89,7 +89,9 @@ def _ask_openai(
     return _finished_reply(choice["message"]["content"], choice.get("finish_reason"))
 
 
-def _post(settings: Settings, path: str, payload: dict[str, Any], timeout: float) -> Any:
+def _post(
+    settings: Settings, path: str, payload: dict[str, Any], timeout: float
+) -> Any:
     """Send a request to the provider, turning its error message into ours."""
     response = requests.post(
         settings.summary_url + path,

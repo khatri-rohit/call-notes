@@ -183,7 +183,10 @@ function highlight(text) {
         .filter(Boolean)
         .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     if (!bits.length) return esc(text);
-    return esc(text).replace(new RegExp(`(${bits.join("|")})`, "gi"), "<mark>$1</mark>");
+    return esc(text).replace(
+        new RegExp(`(${bits.join("|")})`, "gi"),
+        "<mark>$1</mark>",
+    );
 }
 
 async function addTyped(text) {
@@ -204,10 +207,17 @@ function moveNotes(e) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const dir = e.key === "ArrowDown" ? 1 : -1;
-        s.noteAt = Math.max(0, Math.min(notes.length - 1, (s.noteAt < 0 ? 0 : s.noteAt) + dir));
+        s.noteAt = Math.max(
+            0,
+            Math.min(notes.length - 1, (s.noteAt < 0 ? 0 : s.noteAt) + dir),
+        );
         const id = notes[s.noteAt].id;
-        $$(".it[data-n]").forEach((n) => n.classList.toggle("at", n.dataset.n === id));
-        $(`.it[data-n="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+        $$(".it[data-n]").forEach((n) =>
+            n.classList.toggle("at", n.dataset.n === id),
+        );
+        $(`.it[data-n="${CSS.escape(id)}"]`)?.scrollIntoView({
+            block: "nearest",
+        });
         return true;
     }
     if (s.noteAt < 0) return false;
@@ -265,7 +275,10 @@ function receive(event) {
         case "improved":
             // Why the call ended may still be shown, and must not be lost.
             if (event.problem)
-                toast(`${$("#toast").textContent} ${event.problem}`.trim(), 9000);
+                toast(
+                    `${$("#toast").textContent} ${event.problem}`.trim(),
+                    9000,
+                );
             if (event.pass) s.pass = event.pass;
             if (event.changed) s.passIds = event.changed;
             if (
@@ -432,7 +445,14 @@ addEventListener("keydown", (e) => {
         }
         return;
     }
-    if (s.view === "page" && isLive() && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (
+        s.view === "page" &&
+        isLive() &&
+        e.key.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+    ) {
         e.preventDefault();
         s.adding = e.key;
         drawLiveLine();

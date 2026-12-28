@@ -69,9 +69,16 @@ the video. Press **Enter**, and the notes open in your browser. If a meter stays
 uv run callnotes-app
 ```
 
-Choose the app and your microphone in the sentence, then press **Start**. While you talk, tasks,
-decisions and open questions appear, and **Conversation** shows every line with the important words
-marked. Click the app's name at the bottom to record something else, without stopping the call.
+The first time, the window asks your name, who writes the notes, and whether speech is ready.
+Anyone who already has a `.env` does not see that. Later, **Settings** is at the top.
+
+Choose the app and your microphone in the sentence, then press **Start**. Open tasks from every
+call sit on this page. Search finds the sentence, not the names of JSON fields.
+
+While you talk, tasks, decisions and open questions appear, and **Conversation** shows every line
+with the important words marked. **Mark** keeps the last line as your note. Type anywhere to add
+one. **All notes** looks something up without ending the call. Click the app's name at the bottom
+to record something else, without stopping the call. Ctrl + Alt + M marks from anywhere.
 
 After **End call**, the notes are made again from the full recording. Then you can:
 
@@ -80,15 +87,20 @@ After **End call**, the notes are made again from the full recording. Then you c
   name. The app never changes a note that you touched,
 - ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
   a chart. Type it and press **Enter**. Or press **Speak**, say it, press again, then Enter.
-  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter,
+  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter.
+  **Stop** drops a request that is taking too long,
 - click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
 - go back with **Undo** or Ctrl + Z.
 
 **New page** is the same without a call. Closing the window leaves an icon near the clock. From
 there, call-notes offers to take notes when the app you chose begins to use your microphone. If you
 never chose one, or chose all sound, any known call app counts. The offer stays above other windows.
-Ctrl + Alt + N opens the window. To quit, click the icon with the right mouse button. A recording
-starts only when you say so.
+Ctrl + Alt + N opens the window. Ctrl + Alt + M marks during a call. To quit, click the icon with
+the right mouse button. A recording starts only when you say so.
+
+New users without a `.env` keep files in `%LOCALAPPDATA%\call-notes`. The window saves settings in
+`%APPDATA%\call-notes`. An API key goes to Windows Credential Manager, never into that file. `.env`
+still wins, so developers keep what they have.
 
 To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.exe` in this folder.
 

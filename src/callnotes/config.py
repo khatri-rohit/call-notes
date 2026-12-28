@@ -75,8 +75,8 @@ class Settings:
         the model name ends in "cloud"."""
         if not self.uses_notes:
             return False
-        ollama_cloud = self.summary_provider == "ollama" and self.summary_model.endswith(
-            "cloud"
+        ollama_cloud = (
+            self.summary_provider == "ollama" and self.summary_model.endswith("cloud")
         )
         return ollama_cloud or not _is_this_pc(self.summary_url)
 
@@ -111,7 +111,9 @@ def load_settings(
         api_key = _read_credential()
     provider = _choice(values, "SUMMARY_PROVIDER", ("ollama", "openai", "none"))
     return Settings(
-        data_dir=_data_dir(root, values, environment, env_file.exists(), profile, overrides),
+        data_dir=_data_dir(
+            root, values, environment, env_file.exists(), profile, overrides
+        ),
         keep_audio=_yes_no(values, "KEEP_AUDIO"),
         open_notes=_yes_no(values, "OPEN_NOTES"),
         microphone=values["MICROPHONE"],
@@ -139,7 +141,9 @@ def locked_names(root: Path = PROJECT_ROOT) -> frozenset[str]:
     return frozenset(read_env_file(env_file)) if env_file.exists() else frozenset()
 
 
-def needs_setup(root: Path = PROJECT_ROOT, environment: Mapping[str, str] = os.environ) -> bool:
+def needs_setup(
+    root: Path = PROJECT_ROOT, environment: Mapping[str, str] = os.environ
+) -> bool:
     """Whether the first-start steps should run. Anyone with .env never sees them."""
     if (root / ".env").exists():
         return False
@@ -160,9 +164,13 @@ def save_profile(
         if name not in PROFILE_KEYS:
             raise CallNotesError(f"There is no setting called {name}.")
         if name in locked:
-            raise CallNotesError(f"{name} is set in .env, so the window cannot change it.")
+            raise CallNotesError(
+                f"{name} is set in .env, so the window cannot change it."
+            )
     if api_key is not None and "SUMMARY_API_KEY" in locked:
-        raise CallNotesError("SUMMARY_API_KEY is set in .env, so the window cannot change it.")
+        raise CallNotesError(
+            "SUMMARY_API_KEY is set in .env, so the window cannot change it."
+        )
     path = _profile_path(environment)
     if path is None:
         raise CallNotesError("Windows did not say where to save settings.")
@@ -200,7 +208,12 @@ def _data_dir(
     """Resolve DATA_DIR. A new user without .env keeps files in the Windows profile."""
     chosen = values["DATA_DIR"]
     path = Path(chosen).expanduser()
-    if path.is_absolute() or has_env or "DATA_DIR" in profile or "DATA_DIR" in overrides:
+    if (
+        path.is_absolute()
+        or has_env
+        or "DATA_DIR" in profile
+        or "DATA_DIR" in overrides
+    ):
         return (path if path.is_absolute() else root / path).resolve()
     local = _windows_dir(environment, "LOCALAPPDATA")
     if local is not None:
@@ -240,6 +253,8 @@ def _read_profile(environment: Mapping[str, str]) -> dict[str, str]:
 
 def _read_profile_file(path: Path) -> dict[str, Any]:
     """Read the profile JSON, or an empty object if it is missing or empty."""
+    if not path.exists():
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -282,7 +297,9 @@ def _url(values: Mapping[str, str], name: str, *, has_secret: bool) -> str:
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise CallNotesError(f"The setting {name} must start with http:// or https://.")
     if has_secret and parts.scheme == "http" and not _is_this_pc(url):
-        raise CallNotesError(f"The setting {name} must use https:// when there is an API key.")
+        raise CallNotesError(
+            f"The setting {name} must use https:// when there is an API key."
+        )
     return url
 
 
@@ -315,7 +332,9 @@ def _memory(values: Mapping[str, str], name: str) -> str:
     """Check a memory size in the form Docker accepts."""
     value = values[name].lower()
     if not re.fullmatch(r"[1-9][0-9]*[mg]", value):
-        raise CallNotesError(f"The setting {name} must look like 5g or 800m, not '{value}'.")
+        raise CallNotesError(
+            f"The setting {name} must look like 5g or 800m, not '{value}'."
+        )
     return value
 
 
@@ -325,7 +344,9 @@ def _read_credential() -> str:
     from ctypes import wintypes
 
     cred = ctypes.c_void_p()
-    if not ctypes.windll.advapi32.CredReadW(CREDENTIAL_TARGET, 1, 0, ctypes.byref(cred)):
+    if not ctypes.windll.advapi32.CredReadW(
+        CREDENTIAL_TARGET, 1, 0, ctypes.byref(cred)
+    ):
         return ""
 
     class Credential(ctypes.Structure):

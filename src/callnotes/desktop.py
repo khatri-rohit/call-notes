@@ -4,6 +4,7 @@ to offer notes for. Closing the window leaves the icon, so that the offer can ap
 
 import ctypes
 import logging
+import os
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -40,7 +41,9 @@ class CallWatcher:
         """Nothing is known yet."""
         self._known: set[str] = set()
 
-    def new_call(self, using: set[str], offered: set[str], *, is_recording: bool) -> str | None:
+    def new_call(
+        self, using: set[str], offered: set[str], *, is_recording: bool
+    ) -> str | None:
         """Return the app whose call just began, if it is one to offer. A call that is or was
         recorded is known, so it is not offered again when only the notes were ended. So is
         one that began before its app was chosen."""
@@ -61,9 +64,12 @@ class Desktop:
         self._icon: Any = None
         self._offer = Offer(self._accept_offer)
         self._shortcut_thread = 0
+        page = (
+            UI.with_name("web") if os.environ.get("CALLNOTES_WINDOW") == "web" else UI
+        )
         window = webview.create_window(
             TITLE,
-            str(UI / "index.html"),
+            str(page / "index.html"),
             js_api=api,
             width=1120,
             height=800,
@@ -81,7 +87,9 @@ class Desktop:
         webview.start(self._on_started, gui="edgechromium")
         self._is_quitting.set()
         if self._shortcut_thread:
-            ctypes.windll.user32.PostThreadMessageW(self._shortcut_thread, _QUIT_MESSAGE, 0, 0)
+            ctypes.windll.user32.PostThreadMessageW(
+                self._shortcut_thread, _QUIT_MESSAGE, 0, 0
+            )
         self._events.stop()
         self._api.close()
 
@@ -237,7 +245,12 @@ class Desktop:
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == _HOTKEY_MESSAGE:
                 if message.wParam == 2:
-                    self._later(self._api.mark_now)
+
+                    def mark() -> None:
+                        """Keep the last line of the running call."""
+                        self._api.mark_now()
+
+                    self._later(mark)
                 else:
                     self.show()
         user32.UnregisterHotKey(None, 1)
@@ -283,7 +296,9 @@ def main() -> None:
 def _confirm_end() -> bool:
     """Ask before a call that is being recorded ends."""
     text = "A call is being recorded. End it? The recording and the notes are kept."
-    answer = ctypes.windll.user32.MessageBoxW(None, text, TITLE, _YES_NO_QUESTION_ON_TOP)
+    answer = ctypes.windll.user32.MessageBoxW(
+        None, text, TITLE, _YES_NO_QUESTION_ON_TOP
+    )
     return bool(answer == _YES)
 
 

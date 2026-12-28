@@ -118,7 +118,9 @@ class Cutter:
         """Start at the beginning of a recording."""
         self._position = 0  # of the first sample in _rest
         self._rest = np.zeros(0, np.int16)
-        self._windows: list[wav.Samples] = []  # the current piece, or what was before it
+        self._windows: list[wav.Samples] = (
+            []
+        )  # the current piece, or what was before it
         self._levels: list[float] = []  # the loudness of each of them
         self._loud = 0
         self._quiet = 0  # in a row
@@ -186,7 +188,9 @@ class Cutter:
 
     def _limit(self) -> float:
         """How loud speech must be: clearly above the noise of the room."""
-        noise = float(np.percentile(self._recent, 10)) if len(self._recent) > 20 else 0.0
+        noise = (
+            float(np.percentile(self._recent, 10)) if len(self._recent) > 20 else 0.0
+        )
         return max(QUIETEST_SPEECH, min(3 * noise, LOUDEST_NOISE))
 
     def _take(self, count: int) -> Piece | None:
@@ -256,7 +260,9 @@ class Live:
         self._app = app
         self._clock = clock
         self._on_event = on_event
-        self._followers = {speaker: Follower(call.audio(speaker)) for speaker in Speaker}
+        self._followers = {
+            speaker: Follower(call.audio(speaker)) for speaker in Speaker
+        }
         self._captioned = dict.fromkeys(Speaker, 0)  # up to which sample
         self._ended = threading.Event()
         self._lock = threading.Lock()  # for everything below, and for saving
@@ -329,7 +335,9 @@ class Live:
         while not self._ended.is_set():
             try:
                 for speaker, follower in self._followers.items():
-                    pieces += [(speaker, piece) for piece in follower.read(self._clock())]
+                    pieces += [
+                        (speaker, piece) for piece in follower.read(self._clock())
+                    ]
                 if not pieces:
                     # Complete lines come first, so captions can never delay them.
                     if not self._caption():
@@ -450,7 +458,9 @@ class Live:
             except Exception:
                 self._notes_ok = False
                 self._emit_status()
-                self._report(Trouble("Notes are delayed. The recording and lines go on."))
+                self._report(
+                    Trouble("Notes are delayed. The recording and lines go on.")
+                )
                 self._ended.wait(RETRY_SECONDS)
 
     def _save_notes(self, notes: Notes, used: list[Utterance]) -> None:

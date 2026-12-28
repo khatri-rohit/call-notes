@@ -13,7 +13,9 @@ from callnotes.models import (
     quote_from,
 )
 
-LINE = Utterance(4.5, Speaker.THEM, "Yes, the 27th of January works. It\u2019s  settled then.")
+LINE = Utterance(
+    4.5, Speaker.THEM, "Yes, the 27th of January works. It\u2019s  settled then."
+)
 
 
 @pytest.mark.parametrize(
@@ -64,9 +66,7 @@ def test_call_status_follows_from_age_not_from_a_toast() -> None:
     """The line cannot say Listening while notes have stopped."""
     ok = call_status(speech_ready=True, speech_ok=True, notes_ok=True)
     assert ok.lines is Flow.WORKING and ok.notes is Flow.WORKING and ok.reason == ""
-    late = call_status(
-        speech_ready=True, speech_ok=True, notes_ok=True, line_age=21
-    )
+    late = call_status(speech_ready=True, speech_ok=True, notes_ok=True, line_age=21)
     assert late.notes is Flow.BEHIND and "Notes are behind" in late.reason
     down = call_status(speech_ready=True, speech_ok=False, notes_ok=True, piece_age=1)
     assert down.lines is Flow.STOPPED and "Lines are delayed" in down.reason

@@ -93,7 +93,9 @@ def test_new_notes_get_their_exact_words() -> None:
     ("line", "quote"),
     [(4, "Ravi will write them"), (3, "Ravi can write them"), (9, "x"), (0, "x")],
 )
-def test_note_with_a_wrong_quote_is_kept_but_marks_nothing(line: int, quote: str) -> None:
+def test_note_with_a_wrong_quote_is_kept_but_marks_nothing(
+    line: int, quote: str
+) -> None:
     """Changed words, or the wrong line, must never be shown as something that was said."""
     found = item(text="Ravi helps", line=line, quote=quote)
     note = apply_reply((), LINES, reply(new=[found])).notes[0]
@@ -102,7 +104,12 @@ def test_note_with_a_wrong_quote_is_kept_but_marks_nothing(line: int, quote: str
 
 def test_changed_deadline_keeps_the_earlier_one_and_both_quotes() -> None:
     """Why? shows both moments. Fields that the model left out stay as they were."""
-    change = {"id": "i1", "deadline": "Wednesday", "line": 3, "quote": "Wednesday is better"}
+    change = {
+        "id": "i1",
+        "deadline": "Wednesday",
+        "line": 3,
+        "quote": "Wednesday is better",
+    }
     task, _ = apply_reply(NOTES, LINES, reply(changed=[change])).notes
     assert task.content == Task("Send the pricing text", ME, "Wednesday", "Tuesday")
     assert [quote.at for quote in task.quotes] == [0.0, 12.0]
@@ -112,12 +119,16 @@ def test_finished_task_is_ticked_and_stays_so() -> None:
     """It can be finished in the same lines or in later ones. A correction does not undo it."""
     new = item(kind="task", text="Ask Ravi", owner="Me", done=True)
     finished = {"id": "i1", "done": True, "line": 3, "quote": "Wednesday is better"}
-    first, _, third = apply_reply(NOTES, LINES, reply(new=[new], changed=[finished])).notes
+    first, _, third = apply_reply(
+        NOTES, LINES, reply(new=[new], changed=[finished])
+    ).notes
     assert first.content == Task("Send the pricing text", ME, "Tuesday", done=True)
     assert len(first.quotes) == 2 and third.content == Task("Ask Ravi", ME, done=True)
     correction = {"id": "i1", "deadline": "Friday", "done": False}
     again = apply_reply((first,), LINES, reply(changed=[correction])).notes[0]
-    assert again.content == Task("Send the pricing text", ME, "Friday", "Tuesday", done=True)
+    assert again.content == Task(
+        "Send the pricing text", ME, "Friday", "Tuesday", done=True
+    )
 
 
 def test_change_that_changes_nothing_adds_no_quote() -> None:
@@ -211,18 +222,24 @@ def test_prompt_uses_name_and_language(tmp_path: Path) -> None:
 def test_long_call_is_split_without_losing_lines() -> None:
     """Many short lines and a few very long ones must both fit."""
     short = [Utterance(i, ME, "yes") for i in range(PART_LINES * 2 + 1)]
-    assert [end - start for start, end in split_lines(short)] == [PART_LINES, PART_LINES, 1]
+    assert [end - start for start, end in split_lines(short)] == [
+        PART_LINES,
+        PART_LINES,
+        1,
+    ]
     long = [Utterance(i, ME, "x" * (PART_CHARS // 2)) for i in range(5)]
     assert list(split_lines(long)) == [(0, 2), (2, 4), (4, 5)]
     assert not list(split_lines([]))
 
 
-def test_parts_build_on_each_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parts_build_on_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Each part must see the notes of the one before, and a few of its lines."""
     lines = [Utterance(i, ME, f"line {i}") for i in range(PART_LINES + 2)]
     requests: list[dict[str, Any]] = []
 
-    def answer(_: Settings, _prompt: str, text: str, _schema: Any) -> str:
+    def answer(_: Settings, _prompt: str, text: str, _schema: Any, **_kw: Any) -> str:
         """Note the last line of each part."""
         requests.append(json.loads(text))
         number, _, words = requests[-1]["new_lines"][-1].partition(" Me: ")
@@ -240,7 +257,10 @@ def test_parts_build_on_each_other(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert seen == [(1, 2), (2, 2)] and result.title == "Part 2"
     assert len(requests[1]["earlier_lines"]) == update.EARLIER_LINES
     assert [note["id"] for note in requests[1]["notes"]] == ["i1"]
-    assert [note.quotes[0].at for note in result.notes] == [PART_LINES - 1, PART_LINES + 1]
+    assert [note.quotes[0].at for note in result.notes] == [
+        PART_LINES - 1,
+        PART_LINES + 1,
+    ]
 
 
 def test_reply_that_does_not_fit_is_asked_for_in_halves(
@@ -248,7 +268,7 @@ def test_reply_that_does_not_fit_is_asked_for_in_halves(
 ) -> None:
     """A call in which very much was agreed must still get its notes."""
 
-    def answer(_: Settings, _prompt: str, text: str, _schema: Any) -> str:
+    def answer(_: Settings, _prompt: str, text: str, _schema: Any, **_kw: Any) -> str:
         """Fit only one line's note into a reply."""
         new = json.loads(text)["new_lines"]
         if len(new) > 1:

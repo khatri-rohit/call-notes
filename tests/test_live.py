@@ -49,7 +49,13 @@ def cut(sounds: Sequence[wav.Samples], step: float = 0.23) -> list[Piece]:
 @pytest.mark.parametrize("room", [0, 100])
 def test_speech_is_cut_at_pauses(room: int) -> None:
     """A noisy room must not hide the pause, and the position must stay exact."""
-    parts = [sound(3, room), sound(2, 3000), sound(1.5, room), sound(1, 3000), sound(2, room)]
+    parts = [
+        sound(3, room),
+        sound(2, 3000),
+        sound(1.5, room),
+        sound(1, 3000),
+        sound(2, room),
+    ]
     pieces = [p for p in cut(parts) if len(p.samples) > RATE]
     starts = [piece.start / RATE for piece in pieces[-2:]]
     assert starts == pytest.approx([2.7, 6.2], abs=0.11)
@@ -135,7 +141,9 @@ def test_failures_only_delay_lines_and_notes(
     failures = {"whisper": 5, "model": 2}
     may_answer = threading.Event()
 
-    def transcribe(_: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any) -> Any:
+    def transcribe(
+        _: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any
+    ) -> Any:
         """Be unreachable at first. The silent warm-up piece has no words."""
         if not piece.any():
             return []
@@ -144,7 +152,9 @@ def test_failures_only_delay_lines_and_notes(
             raise requests.ConnectionError
         return [Utterance(offset, speaker, f"{speaker} speaks")]
 
-    def answer(_: Any, notes: Notes, _earlier: Any, new: list[Utterance]) -> Update:
+    def answer(
+        _: Any, notes: Notes, _earlier: Any, new: list[Utterance], **_kw: Any
+    ) -> Update:
         """Fail at first, then make one note of each line."""
         if failures["model"]:
             failures["model"] -= 1
@@ -170,7 +180,10 @@ def test_failures_only_delay_lines_and_notes(
         may_answer.set()
         wait_for(lambda: noted() == 2)
     assert any(isinstance(event, Trouble) for event in events)
-    assert [line.speaker for line in store.load_lines(name)] == [Speaker.ME, Speaker.THEM]
+    assert [line.speaker for line in store.load_lines(name)] == [
+        Speaker.ME,
+        Speaker.THEM,
+    ]
     page = store.load(name)
     assert page.call and page.call.app == "Cliq" and page.call.seconds == 6.0
     assert page.call.is_final is False
@@ -191,16 +204,21 @@ def test_caption_shows_words_before_the_pause(
         with wav.open_writer(call.audio(speaker)) as writer:
             writer.writeframes(samples.tobytes())
 
-    def transcribe(_: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any) -> Any:
+    def transcribe(
+        _: Any, speaker: Speaker, offset: float, piece: Any, *_rest: Any
+    ) -> Any:
         """Write what the warm-up piece does not have."""
         return [Utterance(offset, speaker, "so far")] if piece.any() else []
 
     monkeypatch.setattr(live, "transcribe_piece", transcribe)
     events: list[live.Event] = []
     with Live(settings, call, "", lambda: 4.0, events.append):
-        wait_for(lambda: bool(events))
+        wait_for(lambda: any(isinstance(event, live.Hearing) for event in events))
         time.sleep(0.1)
-    assert events == [live.Hearing(Speaker.THEM, "so far")]  # once, since nothing was added
+        heard = [event for event in events if not isinstance(event, live.Status)]
+        assert heard == [
+            live.Hearing(Speaker.THEM, "so far")
+        ]  # once, since nothing was added
 
 
 def test_nothing_is_saved_after_the_call(
@@ -220,7 +238,10 @@ def test_nothing_is_saved_after_the_call(
 def test_only_one_call_is_recorded_at_a_time(settings: Settings) -> None:
     """The lock also keeps "stop" and "clean" away, and ends with the recording."""
     with recording_lock(settings):
-        with pytest.raises(CallNotesError, match="being recorded"), recording_lock(settings):
+        with (
+            pytest.raises(CallNotesError, match="being recorded"),
+            recording_lock(settings),
+        ):
             pass
     with recording_lock(settings):
         pass

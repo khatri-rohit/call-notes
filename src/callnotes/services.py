@@ -71,7 +71,9 @@ def has_speech_model(settings: Settings) -> bool:
     """Whether the Whisper model is already downloaded."""
     response = requests.get(f"{settings.speech_url}/v1/models", timeout=30)
     response.raise_for_status()
-    return any(model["id"] == settings.speech_model for model in response.json()["data"])
+    return any(
+        model["id"] == settings.speech_model for model in response.json()["data"]
+    )
 
 
 def download_speech_model(settings: Settings) -> None:
