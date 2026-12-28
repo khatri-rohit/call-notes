@@ -4,6 +4,7 @@ Everything about recording runs on one thread, because Windows ties audio device
 """
 
 import json
+import logging
 import queue
 import threading
 from collections.abc import Callable
@@ -24,6 +25,7 @@ from callnotes import (
     clipboard,
     edit,
     live,
+    log,
     pipeline,
     report,
     session,
@@ -333,14 +335,16 @@ class Api:
 
     @_safe
     def heard(self) -> Data:
-        """Stop listening, and return the words."""
+        """Stop listening, and return the words. Whisper may still be starting, so this
+        waits off the audio thread: Start must not wait behind it."""
 
-        def finish() -> str:
-            """Close the microphone."""
+        def take() -> Speech | None:
+            """Close the microphone on the thread that owns the audio devices."""
             speech, self._speech = self._speech, None
-            return speech.finish() if speech else ""
+            return speech
 
-        return {"text": self._on_audio(finish)}
+        speech = self._on_audio(take)
+        return {"text": speech.finish() if speech else ""}
 
     # --- for the program itself, not for the window
 
@@ -406,11 +410,12 @@ class Api:
                 raise
 
     def _start_call(self) -> None:
-        """Begin to record."""
+        """Begin to record, with live lines and notes."""
         if self._speech:
             self._speech.cancel()
             self._speech = None
         self._state = self._idle().start(self._picked(), self._on_call_event)
+        self._state.follow(self._on_call_event)
 
     def _end_call(self) -> InCall | None:
         """End the call, if there is one, and return what it was."""
@@ -419,6 +424,15 @@ class Api:
             return None
         self._state = state.stop()
         return state
+
+    def _end_after_failure(self) -> None:
+        """End a call whose recording failed, as end_call does, and tell the window."""
+        ended = self._on_audio(self._end_call)
+        if ended is None:
+            return
+        with suppress(CallNotesError):
+            self._improver.queue(ended.page, ended.picked.app)
+        self._emit({"type": "call_ended"})
 
     def _on_call_event(self, event: session.Event) -> None:
         """Tell the window what happened in the call."""
@@ -444,6 +458,9 @@ class Api:
                 self._emit({"type": "trouble", "text": message, "is_lasting": False})
             case audio.Silent():
                 self._emit({"type": "trouble", "text": describe(event), "is_lasting": True})
+            case audio.Failed():
+                self._emit({"type": "trouble", "text": describe(event), "is_lasting": True})
+                self._end_after_failure()
             case audio.HeardAgain():
                 self._emit({"type": "trouble", "text": "", "is_lasting": True})
             case audio.Switched():
@@ -499,10 +516,11 @@ def _join_windows_audio() -> None:
 class Events:
     """Sends events to the web page one after another, without holding up who sends them."""
 
-    def __init__(self) -> None:
+    def __init__(self, logger: logging.Logger | None = None) -> None:
         """Collect events until there is a window."""
         self._queue: queue.Queue[Data] = queue.Queue(maxsize=MAX_EVENTS)
         self._stop = threading.Event()
+        self._log = logger or logging.getLogger("callnotes")
 
     def send(self, data: Data) -> None:
         """Queue one event. If the window stopped reading, the oldest goes."""
@@ -528,8 +546,10 @@ class Events:
                     continue
                 try:
                     run_script(f"receive({json.dumps(data)})")
-                except Exception:
-                    pass  # the window is closing or gone; the next event is tried anyway
+                except Exception as e:
+                    # The window is closing or gone; the next event is tried anyway.
+                    if not self._stop.is_set():
+                        log.problem(self._log, "Sending an event to the window", e)
 
         threading.Thread(target=work, daemon=True).start()
 

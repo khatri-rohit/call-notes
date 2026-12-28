@@ -3,11 +3,12 @@
 The window asks for it when a call ends or when the user presses "Improve again".
 """
 
+import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
-from callnotes import pipeline
+from callnotes import log, pipeline
 from callnotes.config import Settings
 from callnotes.models import CallNotesError, PageId, Speaker
 from callnotes.store import Store
@@ -20,12 +21,19 @@ Describe = Callable[[PageId], Data]
 class Improver:
     """Runs one full pass at a time, and knows which pages are being improved."""
 
-    def __init__(self, settings: Settings, emit: OnEvent, describe: Describe) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        emit: OnEvent,
+        describe: Describe,
+        logger: logging.Logger | None = None,
+    ) -> None:
         """Be ready to improve a page. Events go to emit, from the pass thread."""
         self._settings = settings
         self._emit = emit
         self._describe = describe
         self._store = Store(settings)
+        self._log = logger or logging.getLogger("callnotes")
         self._lock = threading.Lock()
         self._running: set[PageId] = set()
         self._passes = ThreadPoolExecutor(1)
@@ -65,7 +73,8 @@ class Improver:
                 problem = "Nobody spoke in this recording."
         except CallNotesError as e:
             problem = f"The notes could not be improved. Your recording is safe. {e}"
-        except Exception:
+        except Exception as e:
+            log.problem(self._log, "Improving the notes", e)
             problem = "The notes could not be improved. Your recording is safe."
         finally:
             with self._lock:

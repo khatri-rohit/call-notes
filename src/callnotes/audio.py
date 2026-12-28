@@ -67,7 +67,15 @@ class HeardAgain:
     speaker: Speaker
 
 
-Event = Switched | Silent | HeardAgain
+@dataclass(frozen=True)
+class Failed:
+    """A recording could not be saved any more. What was saved before is kept."""
+
+    speaker: Speaker
+    reason: str
+
+
+Event = Switched | Silent | HeardAgain | Failed
 
 
 def missing_samples(elapsed: float, written: int, incoming: int) -> int:
@@ -317,11 +325,22 @@ class Recorder:
         """Look after both sides until the recording ends."""
         with windows_audio():
             while not self._ended.wait(CHECK_SECONDS):
+                if self._report_failure():
+                    return
                 try:
                     self._replace_unplugged()
                 except (OSError, CallNotesError, COMError):
                     pass  # nothing else is connected yet, so look again
                 self._report_silence()
+
+    def _report_failure(self) -> bool:
+        """Say once that a side can no longer be saved. Returns whether the recording
+        must end: a file that cannot be written is not a recording."""
+        for speaker, track in self.tracks.items():
+            if track.error and not self._ended.is_set():
+                self._on_event(Failed(speaker, str(track.error) or type(track.error).__name__))
+                return True
+        return False
 
     def _replace_unplugged(self) -> None:
         """Move a side whose device is gone to the Windows default."""

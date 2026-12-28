@@ -97,7 +97,7 @@ function receive(event) {
       if (s.view === 'start') loadPages().then(drawPast);
       return;
     case 'start_call': return startCall();
-    case 'show_call': return showCall();
+    case 'call_ended': return showCall();
   }
 }
 

@@ -4,7 +4,6 @@ This is the only module that prints or reads input.
 """
 
 import argparse
-import contextlib
 import dataclasses
 import io
 import os
@@ -49,8 +48,7 @@ Command = Callable[[argparse.Namespace, Settings], None]
 
 def record(args: argparse.Namespace, settings: Settings) -> None:
     """Record until the user presses Enter, then write the notes."""
-    call = storage.new_call(settings)
-    with storage.recording_lock(settings), sources.open_audio() as system:
+    with sources.open_audio() as system:
         me = sources.choose_microphone(system, args.mic, settings.microphone)
         app = args.app or (settings.app if args.speaker is None else "")
         them: TheirSource = (
@@ -58,32 +56,32 @@ def record(args: argparse.Namespace, settings: Settings) -> None:
             if app
             else sources.choose_speaker(system, args.speaker, settings.speaker)
         )
-        app_name = them.app.name if isinstance(them, OneApp) else ""
-        print(f"Me:   {me.name}\nThem: {them.name}")
-        if isinstance(them, OneApp) and them.app.is_browser:
-            print("WARNING: This is a browser, so the sound of all its tabs is recorded.")
-        print("Tell everyone on the call that you are recording.")
-        if args.live and settings.uses_cloud_summary:
-            print("The words of this call go to your summary provider while you talk.")
-        print("Press ENTER when the call ends.\n")
-        events: queue.Queue[session.Event] = queue.Queue()
-        with audio.Recorder(system, me, them, call, events.put) as recorder:
-            following = (
-                live.Live(settings, call, app_name, lambda: recorder.elapsed, events.put)
-                if args.live
-                else contextlib.nullcontext()
-            )
-            with following:
-                _show_meters(recorder, args.seconds, events)
+    app_name = them.app.name if isinstance(them, OneApp) else ""
+    print(f"Me:   {me.name}\nThem: {them.name}")
+    if isinstance(them, OneApp) and them.app.is_browser:
+        print("WARNING: This is a browser, so the sound of all its tabs is recorded.")
+    print("Tell everyone on the call that you are recording.")
+    if args.live and settings.uses_cloud_summary:
+        print("The words of this call go to your summary provider while you talk.")
+    print("Press ENTER when the call ends.\n")
+    events: queue.Queue[session.Event] = queue.Queue()
+    call_state = session.Idle(settings).start(
+        session.Picked(app_name, sources.plain_name(them), me.name), events.put
+    )
+    try:
+        if args.live:
+            call_state.follow(events.put)
+        _show_meters(call_state, args.seconds, events)
+        call = call_state.call
+        silent = {side for side, track in call_state.tracks.items() if track.was_silent}
+    finally:
+        call_state.stop()
 
     print(f"\n\nCall saved: {call.folder}\nWriting your notes...")
-    for side, track in recorder.tracks.items():
-        if track.was_silent:
-            who = "Your microphone" if side is Speaker.ME else "The other side"
-            help_text = (
-                apps.APPS_HELP if isinstance(track.source, OneApp) else sources.DEVICE_HELP
-            )
-            print(f"WARNING: {who} was silent ({track.source.name}). {help_text}")
+    for side in silent:
+        who = "Your microphone" if side is Speaker.ME else "The other side"
+        help_text = apps.APPS_HELP if app_name else sources.DEVICE_HELP
+        print(f"WARNING: {who} was silent. {help_text}")
     _write_notes(settings, call, app_name)
 
 
@@ -303,14 +301,14 @@ def _print_live(event: session.Event) -> None:
                 print(f"        >> {change}")
         case live.Trouble(message):
             print(f"  {message}")
-        case audio.Switched() | audio.Silent() | audio.HeardAgain():
+        case audio.Switched() | audio.Silent() | audio.HeardAgain() | audio.Failed():
             print(f"  {session.describe(event)}")
         case _:
             _print_event(event)
 
 
 def _show_meters(
-    recorder: audio.Recorder, max_seconds: float | None, events: queue.Queue[session.Event]
+    call: session.InCall, max_seconds: float | None, events: queue.Queue[session.Event]
 ) -> None:
     """Redraw the timer and level meters until Enter, Ctrl+C, the time limit or an error.
     Lines and notes of a live call are printed above them."""
@@ -318,16 +316,15 @@ def _show_meters(
     threading.Thread(target=_wait_for_enter, args=(enter_pressed,), daemon=True).start()
     try:
         while not enter_pressed.wait(REFRESH_SECONDS):
-            elapsed = recorder.elapsed
+            elapsed = call.elapsed
             while not events.empty():
                 print("\r" + " " * STATUS_WIDTH, end="\r")
                 _print_live(events.get())
             meters = "   ".join(
-                f"{side.lower()} [{_meter(track.level)}]"
-                for side, track in recorder.tracks.items()
+                f"{side.lower()} [{_meter(track.level)}]" for side, track in call.tracks.items()
             )
             print(f"\r  REC {report.format_time(elapsed)}   {meters} ", end="", flush=True)
-            for track in recorder.tracks.values():
+            for track in call.tracks.values():
                 if track.error:
                     print(f"\nRecording problem on {track.source.name}: {track.error}")
                     return
@@ -409,5 +406,7 @@ def main() -> None:
     args = build_parser().parse_args()
     try:
         args.run(args, load_settings())
+    except KeyboardInterrupt:
+        sys.exit("\nStopped.")
     except (CallNotesError, requests.RequestException) as e:
         sys.exit(f"\nError: {e}")

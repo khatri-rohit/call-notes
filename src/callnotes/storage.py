@@ -17,6 +17,7 @@ from callnotes.models import CallInfo, CallNotesError, Speaker
 CALLS = "calls"
 PAGES = "pages"  # pages without a call
 SPEECH_MODELS = "speech-models"
+LOGS = "logs"
 RECORDING_LOCK = "recording.lock"
 NAME_FORMAT = "%Y-%m-%d_%H%M%S"
 STAMP_LENGTH = 17  # of a name in this format

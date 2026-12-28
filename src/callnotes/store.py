@@ -165,16 +165,17 @@ class Store:
     def undo(self, page: PageId) -> Page:
         """Go back to the version before. The revision still counts up, so that nobody who
         has the undone version open can save it."""
-        folder = self.folder(page)
-        now = self.load(page)
-        earlier = _history(folder)
-        if not earlier:
-            raise CallNotesError("There is nothing to undo.")
-        restored = replace(_read_page(folder, earlier[-1]), revision=now.revision + 1)
-        _write_json(folder.page_data, page_to_data(restored))
-        folder.note.unlink(missing_ok=True)
-        earlier[-1].unlink()
-        return restored
+        with _PAGE_LOCK:
+            folder = self.folder(page)
+            now = self.load(page)
+            earlier = _history(folder)
+            if not earlier:
+                raise CallNotesError("There is nothing to undo.")
+            restored = replace(_read_page(folder, earlier[-1]), revision=now.revision + 1)
+            _write_json(folder.page_data, page_to_data(restored))
+            folder.note.unlink(missing_ok=True)
+            earlier[-1].unlink()
+            return restored
 
     def delete(self, page: PageId) -> None:
         """Move a page, with its recording, to the Windows recycle bin."""

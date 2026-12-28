@@ -4,6 +4,7 @@ notes when a call begins. Closing the window leaves the icon, so that the offer 
 
 import ctypes
 import json
+import logging
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -13,9 +14,10 @@ from typing import Any
 import comtypes
 import webview
 
-from callnotes import apps
+from callnotes import apps, log
 from callnotes.config import load_settings
 from callnotes.models import CallNotesError
+from callnotes.storage import LOGS
 from callnotes.window import UI, Api, Events
 
 TITLE = "call-notes"
@@ -81,10 +83,11 @@ class _Offer:
 class Desktop:
     """Owns the window, the icon and everything that runs while the window is closed."""
 
-    def __init__(self, api: Api, events: Events) -> None:
+    def __init__(self, api: Api, events: Events, logger: logging.Logger) -> None:
         """Create the window. run() shows it."""
         self._api = api
         self._events = events
+        self._log = logger
         self._is_quitting = threading.Event()
         self._icon: Any = None
         self._offer: Any = None
@@ -103,13 +106,15 @@ class Desktop:
         self._window.events.closing += self._on_closing
 
     def run(self) -> None:
-        """Show the window, and return when the user quits."""
+        """Show the window, and return when the user quits. The notes of the last call are
+        finished after that, which can take a while: the window is gone by then, so a
+        second start must not look like nothing happened."""
         webview.start(self._on_started, gui="edgechromium")
         self._is_quitting.set()
         if self._shortcut_thread:
             ctypes.windll.user32.PostThreadMessageW(self._shortcut_thread, _QUIT_MESSAGE, 0, 0)
-        self._api.close()
         self._events.stop()
+        self._api.close()
 
     def _on_started(self) -> None:
         """Start everything else once there is a window."""
@@ -227,7 +232,8 @@ class Desktop:
             while not self._is_quitting.wait(LOOK_SECONDS):
                 try:
                     using = apps.apps_using_microphone()
-                except (OSError, comtypes.COMError):
+                except (OSError, comtypes.COMError) as e:
+                    log.problem(self._log, "Looking for a call", e)
                     continue  # a device just changed
                 is_recording = self._api.is_in_call()
                 name = watcher.new_call(using, is_recording=is_recording or was_recording)
@@ -285,18 +291,31 @@ class Desktop:
 
 
 def open_app() -> None:
-    """Open the window, or bring the one that is already open to the front."""
+    """Open the window, or bring the one that is already open to the front. If the earlier
+    one is only finishing notes, say so instead of showing nothing."""
     settings = load_settings()
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW(None, False, "call-notes-window")
     if ctypes.get_last_error() == _ALREADY_EXISTS:
         user32 = ctypes.windll.user32
         window = user32.FindWindowW(None, TITLE)
-        user32.ShowWindow(window, _RESTORE)
-        user32.SetForegroundWindow(window)
+        if window:
+            user32.ShowWindow(window, _RESTORE)
+            user32.SetForegroundWindow(window)
+        else:
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                "call-notes is still writing the notes of your last call. It closes by "
+                "itself in a moment; start it again then.",
+                TITLE,
+                _ERROR_ON_TOP,
+            )
         return
     events = Events()
-    Desktop(Api(settings, events.send), events).run()
+    logger = log.start(settings.data_dir / LOGS)
+    logger.info("Started, data in %s", settings.data_dir)
+    Desktop(Api(settings, events.send), events, logger).run()
+    logger.info("Closed")
 
 
 def main() -> None:

@@ -50,6 +50,9 @@ def describe(event: audio.Event) -> str:
             return "Your microphone can be heard again."
         case audio.HeardAgain():
             return "The other side can be heard."
+        case audio.Failed(speaker, reason):
+            who = "your microphone" if speaker is Speaker.ME else "the other side"
+            return f"Recording of {who} stopped: {reason}. What was recorded is kept."
 
 
 def find_app(name: str) -> apps.App:
@@ -109,11 +112,8 @@ class InCall:
                 raise CallNotesError("No speaker found to record.")
             self._recorder = audio.Recorder(system, me, them, self.call, self._on_change)
             opened.enter_context(self._recorder)
-            self._live = live.Live(
-                settings, self.call, picked.app, lambda: self._recorder.elapsed, on_event
-            )
-            opened.enter_context(self._live)
-            self._opened = opened.pop_all()
+            self._opened: ExitStack | None = None
+        self._stopping = threading.Lock()
 
     @property
     def page(self) -> PageId:
@@ -124,6 +124,22 @@ class InCall:
     def elapsed(self) -> float:
         """How long the call is recorded already, in seconds."""
         return self._recorder.elapsed
+
+    @property
+    def tracks(self) -> dict[Speaker, audio.Track]:
+        """What is recorded on each side, with its level and whether it was silent."""
+        return self._recorder.tracks
+
+    def follow(self, on_event: Callable[[Event], None]) -> None:
+        """Make lines and notes while the call runs. Without this, only the recording is
+        made, and the notes come from the full pass after the call."""
+        self._live = live.Live(
+            self._settings, self.call, self.picked.app, lambda: self._recorder.elapsed, on_event
+        )
+        self._live.__enter__()
+        opened = self._opened
+        assert opened is not None  # a call that is being followed is not stopped
+        opened.callback(self._live.__exit__, None, None, None)
 
     def switch(self, picked: Picked) -> None:
         """Record something else from now on, in the same files."""
@@ -140,16 +156,23 @@ class InCall:
         return self._live.change(edit)
 
     def stop(self) -> Idle:
-        """End the call. The recording and everything so far are saved."""
-        self._opened.close()
+        """End the call. The recording and everything so far are saved. Called from any
+        thread, also the one that noticed a failed recording; it ends the call only once."""
+        with self._stopping:
+            opened, self._opened = self._opened, None
+            if opened:
+                opened.close()
         return Idle(self._settings)
 
     def _on_change(self, event: audio.Event) -> None:
-        """Keep a record of another device, and pass the event on."""
+        """Keep a record of another device, and pass the event on. A recording that can no
+        longer be saved ends the call, so that nothing after it is believed to be recorded."""
         if isinstance(event, audio.Switched):
             change = Change(round(self.elapsed, 1), describe(event))
             self._store.add_change(self.page, change)
         self._on_event(event)
+        if isinstance(event, audio.Failed):
+            self.stop()
 
 
 class Speech:

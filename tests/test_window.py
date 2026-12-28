@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from callnotes import audio, live, pipeline, report, wav, window
+from callnotes import audio, live, log, pipeline, report, wav, window
 from callnotes.config import Settings, load_settings
 from callnotes.desktop import CallWatcher
 from callnotes.improver import Improver
@@ -323,3 +323,16 @@ def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPat
     sent: list[Data] = []
     Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
     assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
+
+
+def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path: Path) -> None:
+    """Support asks for this file, so it must name the error and never the words spoken."""
+    logger = log.start(tmp_path / "logs")
+    log.problem(logger, "Looking for a call", OSError("device gone"))
+    log.problem(logger, "Sending an event to the window", RuntimeError("window closed"))
+    logger.info("Started, data in %s", settings.data_dir)
+    text = (tmp_path / "logs" / "call-notes.log").read_text(encoding="utf-8")
+    assert "Looking for a call: OSError: device gone" in text
+    assert "Sending an event to the window: RuntimeError: window closed" in text
+    assert "Started, data in" in text
+    assert LINES[0].text not in text and SEND.content.text not in text

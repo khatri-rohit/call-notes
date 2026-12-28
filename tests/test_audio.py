@@ -176,6 +176,20 @@ def test_silent_microphone_is_reported_once(
         assert events == [Silent(ME), HeardAgain(ME)]
 
 
+def test_a_recording_that_cannot_be_saved_is_reported_once(
+    tmp_path: Path, devices: Devices, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full disk once looked like an unplugged microphone while the timer ran on."""
+    call, events = Call(tmp_path / "x"), list[audio.Event]()
+    with Recorder(None, HEADSET, OneApp(CLIQ), call, events.append) as recorder:
+        recorder.tracks[ME].error = OSError(28, "No space left on device")
+        time.sleep(0.3)
+    failures = [event for event in events if isinstance(event, audio.Failed)]
+    assert len(failures) == 1
+    assert failures[0].speaker is ME and "No space left" in failures[0].reason
+    assert not any(isinstance(event, Switched) for event in events)
+
+
 DEVICES = DeviceNames("Laptop", ("Laptop", "Headset Pro"))
 
 
