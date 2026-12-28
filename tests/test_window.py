@@ -32,6 +32,7 @@ from callnotes.models import (
     Task,
     TextBlock,
     Utterance,
+    call_status,
     requote,
 )
 from callnotes.offer import Area, place
@@ -142,6 +143,7 @@ def test_every_event_and_kind_is_known_to_the_window(
         live.NewLine(LINES[0]),
         live.Hearing(ME, "I will"),
         live.NewNotes((), page),
+        live.Status(call_status(speech_ready=True, speech_ok=True, notes_ok=True)),
         live.Trouble("x"),
         audio.Silent(ME),
         audio.HeardAgain(ME),
@@ -151,15 +153,21 @@ def test_every_event_and_kind_is_known_to_the_window(
         api._on_call_event(event)
     json.dumps(events)
     assert events[2]["new"] == ["i1", "i2"]
+    from callnotes.contract import EVENTS, METHODS
+
     script = "".join(path.read_text(encoding="utf-8") for path in UI.glob("*.js"))
     source = Path(window.__file__).read_text(encoding="utf-8")
     desktop = Path(window.__file__).with_name("desktop.py").read_text(encoding="utf-8")
     for name in set(re.findall(r'"type": "(\w+)"', source + desktop)):
         assert f"case '{name}'" in script or f'case "{name}"' in script, name
+        assert name in EVENTS, name
     called = re.findall(
         r"""api\(['"](\w+)['"]|change\(['"](\w+)['"]|pywebview\.api\.(\w+)\(""", script
     )
     for name in {name for names in called for name in names if name}:
+        assert callable(getattr(Api, name, None)), name
+        assert name in METHODS, name
+    for name in METHODS:
         assert callable(getattr(Api, name, None)), name
 
 
@@ -389,3 +397,58 @@ def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path
     assert "Sending an event to the window: RuntimeError: window closed" in text
     assert "Started, data in" in text
     assert LINES[0].text not in text and SEND.content.text not in text
+
+
+def test_search_returns_the_spoken_sentence(api: Api) -> None:
+    """A click can open the page at that moment."""
+    found = api.search("pricing")
+    assert found["hits"][0]["text"] == LINES[0].text
+    assert found["hits"][0]["at"] == LINES[0].start
+
+
+def test_open_tasks_come_from_the_pages(api: Api) -> None:
+    """Ticking one uses the same function as the page."""
+    Store(api._settings).save(
+        Page(
+            PageId("2026-01-06_101500"),
+            "Later",
+            notes=(Note(NoteId("i1"), Task("Send text", ME, "Wed")),),
+        )
+    )
+    tasks = api.open_tasks()
+    assert tasks["mine"][0]["text"] == "Send text"
+    ticked = api.tick(tasks["mine"][0]["page"], tasks["mine"][0]["note"], True)
+    assert "error" not in ticked
+    assert api.open_tasks()["mine"] == []
+
+
+def test_stop_ask_drops_the_answer(api: Api, events: list[Data]) -> None:
+    """Stop must work while the model is still thinking."""
+    started = threading.Event()
+    released = threading.Event()
+
+    def slow(self: Idle, *_args: Any, **_kwargs: Any) -> Page:
+        """Wait until Stop has run."""
+        started.set()
+        released.wait(2)
+        return Store(api._settings).load(NAME)
+
+    api._state = type(api._state)(api._settings)
+    original = Idle.ask
+    Idle.ask = slow  # type: ignore[method-assign]
+    try:
+        assert api.ask(NAME, "a table") == {}
+        assert started.wait(1)
+        assert api.stop_ask() == {}
+        released.set()
+        time.sleep(0.3)
+        assert not any(event.get("type") == "asked" for event in events)
+    finally:
+        Idle.ask = original  # type: ignore[method-assign]
+
+
+def test_settings_page_hides_the_key(api: Api) -> None:
+    """The window can show whether a key is stored, never the key itself."""
+    view = api.settings_page()
+    assert view["has_api_key"] is False
+    assert "hush" not in json.dumps(view)

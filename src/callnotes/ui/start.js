@@ -2,6 +2,7 @@
 /* The start page: one sentence, what to know about it, and earlier notes. */
 async function loadStart() { const a = await api('start_page'); if (a) s.start = a; }
 async function loadPages() { const a = await api('pages', s.search); if (a) s.pages = a.pages; }
+async function loadTasks(older = false) { const a = await api('open_tasks', older); if (a) s.tasks = a; }
 
 const BROWSERS = /^(arc|brave|chrome|firefox|msedge|opera|vivaldi)$/i;
 const option = (value, text, chosen) => `<option value="${esc(value)}" ${chosen ? 'selected' : ''}>${esc(text)}</option>`;
@@ -24,15 +25,42 @@ function drawStart() {
     ? `<p class="ask">A call is being recorded.</p><div class="go"><button class="btn" id="to-call">Back to the call</button></div>`
     : `${sentence('Take notes on my call in')}
       <div class="go"><button class="btn" id="start">Start</button><span class="soft"><span class="hint"></span> Tell everyone that you are recording.${c.is_cloud ? ' The words, never the sound, go to your notes model while you talk.' : ''}</span></div>`;
-  root.insertAdjacentHTML('beforeend', '<input class="find" id="find" type="search" placeholder="Find in earlier notes" aria-label="Find in earlier notes" autocomplete="off"><ul class="past"></ul>');
+  root.insertAdjacentHTML('beforeend', '<div id="owed"></div><input class="find" id="find" type="search" placeholder="Find in earlier notes" aria-label="Find in earlier notes" autocomplete="off"><ul class="hits"></ul><ul class="past"></ul>');
   $('#find').value = s.search;
   drawHint();
+  drawTasks();
+  drawHits();
   drawPast();
+}
+
+function taskItem(t) {
+  return `<li class="it" data-task="${esc(t.page)}" data-n="${esc(t.note)}"><button role="checkbox" aria-checked="false" aria-label="Done: ${esc(t.text)}"></button><div><span class="tx">${esc(t.text)}</span>${t.deadline ? ` <span class="when">${esc(t.deadline)}</span>` : ''} <span class="soft">${esc(t.heading)}, ${esc(t.day)}</span></div></li>`;
+}
+function drawTasks() {
+  const box = $('#owed');
+  if (!box) return;
+  const tasks = s.tasks || { mine: [], theirs: [], older: 0 };
+  if (!tasks.mine.length && !tasks.theirs.length && !tasks.older) { box.innerHTML = ''; return; }
+  const older = tasks.older ? `<button class="quiet" id="show-older">Show older</button>` : '';
+  box.innerHTML =
+    (tasks.mine.length ? `<h2>For you</h2><ul class="owed">${tasks.mine.map(taskItem).join('')}</ul>` : '') +
+    (tasks.theirs.length ? `<h2>Waiting for others ${tasks.theirs.length}</h2><ul class="owed">${tasks.theirs.map(taskItem).join('')}</ul>` : '') +
+    older;
+}
+
+function drawHits() {
+  const list = $('.hits');
+  if (!list) return;
+  const hits = s.hits || [];
+  if (!s.search || !hits.length) { list.innerHTML = ''; return; }
+  list.innerHTML = hits.map(h => `<li><button data-open="${esc(h.page)}"><span class="soft">${esc(h.day)}</span><span>${highlight(h.text)}</span></button></li>`).join('');
 }
 
 function drawHint() {
   const h = $('.hint');
-  if (h) { h.textContent = s.start.hint; h.classList.toggle('problem', s.start.is_problem); }
+  if (!h || !s.start) return;
+  h.textContent = s.start.ready || s.start.hint;
+  h.classList.toggle('problem', s.start.is_ready_problem || s.start.is_problem);
 }
 
 function drawPast() {
@@ -47,7 +75,14 @@ addEventListener('input', e => {
   if (e.target.id !== 'find') return;
   s.search = e.target.value;
   clearTimeout(findTimer);
-  findTimer = setTimeout(async () => { const asked = s.search; await loadPages(); if (asked === s.search) drawPast(); }, 200);
+  findTimer = setTimeout(async () => {
+    const asked = s.search;
+    const found = await api('search', asked);
+    if (asked !== s.search) return;
+    if (found) { s.pages = found.pages; s.hits = found.hits; }
+    drawHits();
+    drawPast();
+  }, 200);
 });
 
 addEventListener('change', async e => {

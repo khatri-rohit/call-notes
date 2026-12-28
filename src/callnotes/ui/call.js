@@ -54,7 +54,7 @@ function notesHtml() {
     const notes = p.notes.filter(n => n.group === h);
     return notes.length ? `<section><h2>${esc(h)}</h2>${notes.map(item).join('')}</section>` : '';
   }).join('');
-  const add = isLive() ? '' : '<button class="quiet" id="add-note">Add a note</button>';
+  const add = '<button class="quiet" id="add-note">Add a note</button>';
   const unheard = p.unheard && !p.is_improving ? `<p style="margin-bottom:34px"><span class="hint problem">${esc(p.unheard)}</span></p>` : '';
   if (!p.notes.length) return isLive()
     ? '<p class="soft" style="font-size:21px">Listening. What matters will appear here.</p>'
@@ -178,8 +178,9 @@ function hearSwitch(text) {
 /* One place decides what the line says: the words of this moment, else a problem, else that
    it listens. So drawing it again, after switching the view, never changes it. */
 function captionNow() {
-  if (s.caption) return {text: `${cap(name(s.caption.speaker))}: ${s.caption.text}`, isProblem: false};
   if (s.trouble) return {text: s.trouble, isProblem: true};
+  if (s.status) return {text: s.status, isProblem: true};
+  if (s.caption) return {text: `${cap(name(s.caption.speaker))}: ${s.caption.text}`, isProblem: false};
   return {text: s.stage || 'Listening', isProblem: false};
 }
 function drawCaption() {
@@ -192,7 +193,10 @@ function drawCaption() {
   c.classList.toggle('fit', isProblem || e.offsetWidth < c.clientWidth);  // else the end shows
 }
 function drawLiveLine() {
-  bar.innerHTML = `<div class="wrap"><button id="using" aria-expanded="false" aria-label="Recording ${esc(s.call.app)}. Change"><span class="rec">${mmss(elapsed())}</span><u>${esc(s.call.app)}</u></button><div class="cap fit" aria-live="off"></div><button id="end">End call</button></div>`;
+  const add = s.adding != null
+    ? `<input id="add" autocomplete="off" aria-label="Your note" value="${esc(s.adding)}">`
+    : '';
+  bar.innerHTML = `<div class="wrap"><button id="using" aria-expanded="false" aria-label="Recording ${esc(s.call.app)}. Change"><span class="rec">${mmss(elapsed())}</span><u>${esc(s.call.app)}</u></button><div class="cap fit" aria-live="off"></div>${add}<button id="mark">Mark</button><button id="end">End call</button></div>`;
   drawCaption();
 }
 setInterval(() => { const r = $('.rec'); if (r && isLive()) r.textContent = mmss(elapsed()); }, 500);

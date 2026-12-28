@@ -114,6 +114,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setattr(live, "POLL_SECONDS", 0.01)
     monkeypatch.setattr(live, "RETRY_SECONDS", 0.01)
     monkeypatch.setattr(live, "NOTES_AFTER_SECONDS", 0.05)
+    monkeypatch.setattr(live, "NOTES_AFTER_QUIET", 0.05)
     monkeypatch.setattr(pipeline, "prepare_speech", lambda *_: None)
     return load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)})
 
@@ -172,6 +173,7 @@ def test_failures_only_delay_lines_and_notes(
     assert [line.speaker for line in store.load_lines(name)] == [Speaker.ME, Speaker.THEM]
     page = store.load(name)
     assert page.call and page.call.app == "Cliq" and page.call.seconds == 6.0
+    assert page.call.is_final is False
     assert not call.history.exists()  # nobody wants to undo each change of a live call
 
 

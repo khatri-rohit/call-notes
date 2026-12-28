@@ -161,6 +161,24 @@ def test_touched_notes_become_mine_and_others_do_not() -> None:
     assert edit.add_note(page, "new").notes[-1] == Note(NoteId("i3"), Point("new"), (), True)
 
 
+def test_a_mark_keeps_the_spoken_line() -> None:
+    """No model is needed, so the note is there at once."""
+    line = Utterance(4.0, Speaker.ME, "the old plan ends in March")
+    page = edit.mark_line(PAGE, line)
+    note = page.notes[-1]
+    assert note.is_mine and note.content.text == line.text
+    assert note.quotes[0].text == line.text
+
+
+def test_a_note_typed_while_the_model_thinks_does_not_drop_its_note() -> None:
+    """Both keep a place. The model's colliding id is rewritten."""
+    now = (Note(NoteId("i1"), Point("mine"), is_mine=True),)
+    made = (Note(NoteId("i1"), Point("from the model")), Note(NoteId("i2"), Point("other")))
+    joined = edit.take_model_notes(now, made)
+    assert [n.id for n in joined] == ["i1", "i3", "i2"]
+    assert joined[0].content.text == "mine" and joined[0].is_mine
+
+
 def test_new_block_gets_a_free_id() -> None:
     """Two requests can run into each other, so the id is chosen when it is saved."""
     page = edit.put_block(PAGE, TABLE, is_new=True)

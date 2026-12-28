@@ -17,14 +17,17 @@ from callnotes.config import Settings
 from callnotes.models import (
     CallNotesError,
     Change,
+    Found,
     Lines,
+    OpenTask,
     Page,
     PageId,
     Speaker,
+    Task,
     Utterance,
 )
 from callnotes.recycle import recycle
-from callnotes.report import block_text
+from callnotes.report import block_text, heading
 from callnotes.storage import CALLS, PAGES, Call, write_atomic
 
 T = TypeVar("T")
@@ -78,6 +81,44 @@ class Store:
             if info and all(word in _searchable(folder, info) for word in words):
                 found.append(info)
         return found
+
+    def hits(self, search: str) -> Sequence[Found]:
+        """Every place a search matches, newest page first."""
+        words = search.casefold().split()
+        if not words:
+            return ()
+        found: list[Found] = []
+        for info in self.list(search):
+            found.extend(_hits(self.folder(info.id), info, words))
+        return found
+
+    def open_tasks(self) -> Sequence[OpenTask]:
+        """Tasks that are not done, newest page first."""
+        tasks: list[OpenTask] = []
+        for info in self.list():
+            if info.page is None:
+                continue
+            for note in info.page.notes:
+                if isinstance(note.content, Task) and not note.content.done:
+                    tasks.append(
+                        OpenTask(
+                            info.id,
+                            note.id,
+                            note.content.text,
+                            note.content.deadline,
+                            heading(info.page),
+                            note.content.owner,
+                        )
+                    )
+        return tasks
+
+    def needing_pass(self) -> Sequence[PageId]:
+        """Calls whose notes still come from the live pass, so they need the full recording."""
+        return tuple(
+            info.id
+            for info in self.list()
+            if info.page and info.page.call and not info.page.call.is_final
+        )
 
     def info(self, page: PageId) -> PageInfo:
         """Say what one page holds."""
@@ -249,19 +290,55 @@ def _describe(folder: Call) -> PageInfo | None:
 
 
 def _searchable(folder: Call, info: PageInfo) -> str:
-    """Collect all text of a page in lower case."""
+    """Collect titles, notes, blocks and spoken words, not the names of JSON fields."""
+    return "\n".join(_texts(folder, info)).casefold()
+
+
+def _texts(folder: Call, info: PageInfo) -> list[str]:
+    """The strings a search may match."""
     parts: list[str] = [info.id]
     if info.page:
         parts += [info.page.title, info.page.them]
         parts += [note.content.text for note in info.page.notes]
         parts += [block_text(block) for block in info.page.blocks]
+        if info.page.call:
+            parts.append(info.page.call.app)
     elif folder.notes.exists():
         parts.append(folder.notes.read_text(encoding="utf-8", errors="replace"))
-    if folder.transcript_data.exists():
-        parts.append(folder.transcript_data.read_text(encoding="utf-8", errors="replace"))
-    elif folder.transcript.exists():
+    parts += [line.text for line in _lines(folder)]
+    if not info.page and folder.transcript.exists() and not folder.transcript_data.exists():
         parts.append(folder.transcript.read_text(encoding="utf-8", errors="replace"))
-    return "\n".join(parts).casefold()
+    return parts
+
+
+def _lines(folder: Call) -> Lines:
+    """Spoken lines if the transcript data is there."""
+    path = folder.transcript_data
+    if not path.exists():
+        return ()
+    try:
+        return _read(path, lambda data: tuple(map(_line, data["lines"])))
+    except CallNotesError:
+        return ()
+
+
+def _hits(folder: Call, info: PageInfo, words: list[str]) -> list[Found]:
+    """The matching sentences of one page."""
+    found: list[Found] = []
+    for line in _lines(folder):
+        if all(word in line.text.casefold() for word in words):
+            found.append(Found(info.id, line.text, line.start))
+    if info.page:
+        for note in info.page.notes:
+            if all(word in note.content.text.casefold() for word in words):
+                at = note.quotes[0].at if note.quotes else None
+                found.append(Found(info.id, note.content.text, at))
+        if info.page.title and all(word in info.page.title.casefold() for word in words):
+            found.append(Found(info.id, info.page.title, None))
+    if not found:
+        heading = info.page.title if info.page and info.page.title else info.id
+        found.append(Found(info.id, heading, None))
+    return found
 
 
 def _current(folder: Call) -> Path | None:

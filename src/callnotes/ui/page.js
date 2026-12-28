@@ -29,7 +29,8 @@ function drawPage() {
     const meta = p.is_call
         ? `${isLive() ? "" : `${p.title ? esc(p.when) : ""}${p.length ? `${p.title ? ", " : ""}${esc(p.length)}, ` : p.title ? ", " : ""}`}with <span data-edit="them" ${edit} aria-label="Name of the other person">${esc(p.them)}</span>${p.app ? ` on ${esc(p.app)}` : ""}`
         : esc(p.when);
-    root.innerHTML = `<h1 data-edit="title" ${edit} aria-label="Title">${esc(isLive() ? "Your call" : title)}</h1><p class="meta">${meta}</p>${p.is_call ? `<div id="body">${callBody()}</div>` : ""}<div id="blocks">${s.talk ? "" : p.blocks.map(shell).join("")}</div>${isLive() || s.talk ? "" : foot()}`;
+    const changed = !isLive() && s.pass ? `<p class="soft pass">${esc(s.pass)} <button class="quiet" id="show-pass">Show</button></p>` : "";
+    root.innerHTML = `<h1 data-edit="title" ${edit} aria-label="Title">${esc(isLive() ? "Your call" : title)}</h1><p class="meta">${meta}</p>${changed}${p.is_call ? `<div id="body">${callBody()}</div>` : ""}<div id="blocks">${s.talk ? "" : p.blocks.map(shell).join("")}</div>${isLive() || s.talk ? "" : foot()}`;
     if (!s.talk) p.blocks.forEach(paint);
 }
 function foot() {
@@ -97,7 +98,7 @@ function paint(b) {
 
 /* ---------- the line at the bottom ---------- */
 function drawLine() {
-    bar.hidden = s.view === "start" || s.page.state !== "page";
+    bar.hidden = s.view !== "page" || !s.page || s.page.state !== "page";
     if (bar.hidden) {
         bar.innerHTML = "";
         return;
@@ -110,7 +111,7 @@ function drawLine() {
         return;
     }
     if (s.busy) {
-        bar.innerHTML = `<div class="wrap"><span class="state">Working on it</span><span class="busy">${esc(s.busy)}</span></div>`;
+        bar.innerHTML = `<div class="wrap"><span class="state">Working on it</span><span class="busy">${esc(s.busy)}</span><button id="stop">Stop</button></div>`;
         return;
     }
     const b = chosen(),
@@ -162,30 +163,44 @@ async function ask(text) {
         old = chosen(),
         target = s.sel;
     s.busy = text;
+    s.askTarget = target;
+    s.askOld = old;
     drawLine();
-    let a = null;
-    try {
-        a = await window.pywebview.api.ask(s.page.id, text, target);
-    } catch {
-        a = { error: "That did not work. Try again." };
-    }
-    if (!isStill()) return;
-    s.busy = "";
-    if (a.error) {
-        toast(a.error, 7000);
+    const started = await api("ask", s.page.id, text, target);
+    if (!started && isStill()) {
+        s.busy = "";
         drawLine();
         $("#say").value = text;
+    }
+}
+
+function hearAsked(event) {
+    if (!s.busy) return;
+    const text = s.busy,
+        target = s.askTarget,
+        old = s.askOld;
+    s.busy = "";
+    s.askTarget = s.askOld = null;
+    if (event.error) {
+        toast(event.error, 7000);
+        drawLine();
+        if ($("#say")) $("#say").value = text;
         return;
     }
-    s.changed = a.changed ? { id: a.changed, old: target ? old : null } : null;
+    if (!event.page) {
+        drawLine();
+        if ($("#say")) $("#say").value = text;
+        return;
+    }
+    s.changed = event.changed ? { id: event.changed, old: target ? old : null } : null;
     const y = main.scrollTop;
-    s.page = a.page;
+    s.page = event.page;
     s.talk = false;
     if (!target) s.sel = null;
     draw();
     main.scrollTop = y;
     if (target) return;
-    const e = shellOf(a.changed);
+    const e = shellOf(event.changed);
     e?.classList.add("in");
     setTimeout(() => e?.classList.remove("in"), 1700);
     e?.scrollIntoView({

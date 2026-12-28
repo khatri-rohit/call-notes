@@ -19,7 +19,18 @@ import requests
 
 from callnotes import pipeline, wav
 from callnotes.config import Settings
-from callnotes.models import CallNotesError, Notes, Page, PageId, Speaker, Utterance
+from callnotes.edit import take_model_notes
+from callnotes.models import (
+    CallNotesError,
+    CallStatus,
+    Flow,
+    Notes,
+    Page,
+    PageId,
+    Speaker,
+    Utterance,
+    call_status,
+)
 from callnotes.storage import Call, call_info
 from callnotes.store import Store
 from callnotes.transcription import SUBTITLE_PHRASES, transcribe_piece
@@ -47,7 +58,9 @@ HEARING_SECONDS = 1.0  # how much more must be said before the caption is made a
 PIECE_ATTEMPTS = 3
 RETRY_SECONDS = 5.0
 NOTES_AFTER_LINES = 3
+NOTES_AFTER_QUIET = 2.0  # seconds without a new line
 NOTES_AFTER_SECONDS = 10.0
+LIVE_REPLY_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
@@ -80,7 +93,14 @@ class Trouble:
     message: str
 
 
-Event = NewLine | Hearing | NewNotes | Trouble | pipeline.Event
+@dataclass(frozen=True)
+class Status:
+    """What works now. Replaces a disappearing toast."""
+
+    status: CallStatus
+
+
+Event = NewLine | Hearing | NewNotes | Trouble | Status | pipeline.Event
 
 
 @dataclass(frozen=True)
@@ -244,6 +264,12 @@ class Live:
         self._waiting: list[Utterance] = []  # lines without notes yet
         self._waiting_since = 0.0
         self._page = Page(PageId(call.name))
+        self._speech_ready = False
+        self._speech_ok = True
+        self._notes_ok = True
+        self._piece_since = 0.0
+        self._line_since = 0.0
+        self._status = CallStatus(Flow.STARTING, Flow.WORKING, "")
 
     def __enter__(self) -> Self:
         """Start both threads."""
@@ -271,8 +297,24 @@ class Live:
 
     def _save_page(self, page: Page) -> None:
         """Save the page. Only call this while holding the lock."""
-        info = call_info(self._call, self._app)
+        info = replace(call_info(self._call, self._app), is_final=False)
         self._page = self._store.save(replace(page, call=info), keep_history=False)
+
+    def _emit_status(self) -> None:
+        """Tell the window if lines or notes have fallen behind."""
+        now = time.monotonic()
+        piece_age = (now - self._piece_since) if self._piece_since else None
+        line_age = (now - self._line_since) if self._line_since else None
+        status = call_status(
+            speech_ready=self._speech_ready,
+            speech_ok=self._speech_ok,
+            notes_ok=self._notes_ok,
+            piece_age=piece_age if not self._speech_ok or self._piece_since else None,
+            line_age=line_age if self._waiting else None,
+        )
+        if status != self._status:
+            self._status = status
+            self._report(Status(status))
 
     def _report(self, event: Event) -> None:
         """Pass on an event, unless the call has ended."""
@@ -305,6 +347,9 @@ class Live:
                 )
                 del pieces[0]
                 attempts = 0
+                self._speech_ok = True
+                self._piece_since = 0.0
+                self._emit_status()
             except Exception as e:
                 # While Whisper is away, pieces wait. One that it refuses must not block
                 # the others.
@@ -313,6 +358,10 @@ class Live:
                 if pieces and attempts >= PIECE_ATTEMPTS:
                     del pieces[0]
                     attempts = 0
+                self._speech_ok = False
+                if not self._piece_since:
+                    self._piece_since = time.monotonic()
+                self._emit_status()
                 self._report(Trouble("Lines are delayed. The recording goes on."))
                 self._ended.wait(RETRY_SECONDS)
 
@@ -344,8 +393,13 @@ class Live:
                 pipeline.prepare_speech(self._settings, self._report)
                 silence = np.zeros(wav.SAMPLE_RATE, np.int16)
                 transcribe_piece(self._settings, Speaker.ME, 0, silence)
+                self._speech_ready = True
+                self._speech_ok = True
+                self._emit_status()
                 return
             except (CallNotesError, requests.RequestException) as e:
+                self._speech_ready = False
+                self._emit_status()
                 self._report(Trouble(f"No lines yet. The recording goes on. {e}"))
                 self._ended.wait(6 * RETRY_SECONDS)
 
@@ -356,9 +410,9 @@ class Live:
         with self._lock:
             if self._ended.is_set():
                 return
-            if not self._waiting:
-                self._waiting_since = time.monotonic()
             self._waiting = sorted([*self._waiting, *lines])
+            self._waiting_since = time.monotonic()
+            self._line_since = time.monotonic()
             self._lines = sorted([*self._lines, *lines])
             self._store.save_lines(self._page.id, self._lines)
         for line in lines:
@@ -369,16 +423,33 @@ class Live:
         into one request."""
         earlier: list[Utterance] = []
         while not self._ended.wait(POLL_SECONDS):
+            if not self._settings.uses_notes:
+                with self._lock:
+                    self._waiting = []
+                continue
             with self._lock:
                 new = self._waiting[:PART_LINES]
                 waited = time.monotonic() - self._waiting_since
-            if not new or (len(new) < NOTES_AFTER_LINES and waited < NOTES_AFTER_SECONDS):
+            quiet = waited >= NOTES_AFTER_QUIET
+            late = waited >= NOTES_AFTER_SECONDS
+            if not new or (len(new) < NOTES_AFTER_LINES and not quiet and not late):
+                self._emit_status()
                 continue
             try:
-                notes = update(self._settings, self._page.notes, earlier, new).notes
+                notes = update(
+                    self._settings,
+                    self._page.notes,
+                    earlier,
+                    new,
+                    timeout=LIVE_REPLY_SECONDS,
+                ).notes
                 self._save_notes(notes, new)
                 earlier = [*earlier, *new][-EARLIER_LINES:]
+                self._notes_ok = True
+                self._emit_status()
             except Exception:
+                self._notes_ok = False
+                self._emit_status()
                 self._report(Trouble("Notes are delayed. The recording and lines go on."))
                 self._ended.wait(RETRY_SECONDS)
 
@@ -387,10 +458,9 @@ class Live:
         with self._lock:
             if self._ended.is_set():
                 return
-            # What the user did while the model was thinking wins.
+            # What the user did while the model was thinking wins, and ids do not collide.
             before = self._page.notes
-            mine = {note.id: note for note in before if note.is_mine}
-            notes = tuple(mine.pop(note.id, note) for note in notes) + tuple(mine.values())
+            notes = take_model_notes(before, notes)
             if notes != before:
                 self._save_page(replace(self._page, notes=notes))
             self._waiting = [line for line in self._waiting if line not in used]

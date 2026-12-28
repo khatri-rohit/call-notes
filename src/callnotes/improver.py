@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
-from callnotes import log, pipeline
+from callnotes import log, pipeline, report
 from callnotes.config import Settings
 from callnotes.models import CallNotesError, PageId, Speaker
 from callnotes.store import Store
@@ -26,12 +26,14 @@ class Improver:
         settings: Settings,
         emit: OnEvent,
         describe: Describe,
+        is_in_call: Callable[[], bool] | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         """Be ready to improve a page. Events go to emit, from the pass thread."""
         self._settings = settings
         self._emit = emit
         self._describe = describe
+        self._is_in_call = is_in_call or (lambda: False)
         self._store = Store(settings)
         self._log = logger or logging.getLogger("callnotes")
         self._lock = threading.Lock()
@@ -67,10 +69,24 @@ class Improver:
             self._emit({"type": "progress", "id": page, "text": pipeline.stage_text(event)})
 
         problem = ""
+        summary = ""
+        changed: list[str] = []
+        settings = self._settings
+        store = self._store
         try:
-            folder = self._store.folder(page)
-            if pipeline.write_notes(self._settings, folder, show, app) is None:
+            folder = store.folder(page)
+            before = store.load(page).notes if store.has_page(page) else ()
+            written = pipeline.write_notes(
+                settings, folder, show, app, should_wait=self._is_in_call
+            )
+            if written is None:
                 problem = "Nobody spoke in this recording."
+            else:
+                summary = report.pass_summary(before, written.notes)
+                known = {note.id: note.content for note in before}
+                changed = [
+                    note.id for note in written.notes if known.get(note.id) != note.content
+                ]
         except CallNotesError as e:
             problem = f"The notes could not be improved. Your recording is safe. {e}"
         except Exception as e:
@@ -79,7 +95,29 @@ class Improver:
         finally:
             with self._lock:
                 self._running.discard(page)
-        self._emit({"type": "improved", "id": page, "problem": problem} | self._describe(page))
+        self._emit(
+            {
+                "type": "improved",
+                "id": page,
+                "problem": problem,
+                "pass": summary,
+                "changed": changed,
+            }
+            | self._describe(page)
+        )
+
+    def use(self, settings: Settings) -> None:
+        """Use these from the next pass. A running pass keeps the ones it started with."""
+        self._settings = settings
+        self._store = Store(settings)
+
+    def resume(self) -> None:
+        """Finish calls whose notes never got the full recording, such as after a restart."""
+        for page in self._store.needing_pass():
+            try:
+                self.queue(page)
+            except CallNotesError:
+                continue
 
     def close(self) -> None:
         """Wait for the pass that is running, and take no more."""

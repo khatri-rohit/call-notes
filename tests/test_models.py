@@ -2,7 +2,16 @@
 
 import pytest
 
-from callnotes.models import Quote, Speaker, Task, Utterance, make_task, quote_from
+from callnotes.models import (
+    Flow,
+    Quote,
+    Speaker,
+    Task,
+    Utterance,
+    call_status,
+    make_task,
+    quote_from,
+)
 
 LINE = Utterance(4.5, Speaker.THEM, "Yes, the 27th of January works. It\u2019s  settled then.")
 
@@ -49,3 +58,15 @@ def test_quote_works_in_hindi() -> None:
 def test_task_belongs_to_one_side_and_keeps_a_name(owner: str, task: Task) -> None:
     """Only two sides exist, but a spoken name must not get lost."""
     assert make_task(owner, "send it", "") == task
+
+
+def test_call_status_follows_from_age_not_from_a_toast() -> None:
+    """The line cannot say Listening while notes have stopped."""
+    ok = call_status(speech_ready=True, speech_ok=True, notes_ok=True)
+    assert ok.lines is Flow.WORKING and ok.notes is Flow.WORKING and ok.reason == ""
+    late = call_status(
+        speech_ready=True, speech_ok=True, notes_ok=True, line_age=21
+    )
+    assert late.notes is Flow.BEHIND and "Notes are behind" in late.reason
+    down = call_status(speech_ready=True, speech_ok=False, notes_ok=True, piece_age=1)
+    assert down.lines is Flow.STOPPED and "Lines are delayed" in down.reason

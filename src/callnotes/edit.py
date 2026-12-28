@@ -16,11 +16,14 @@ from callnotes.models import (
     Node,
     Note,
     NoteId,
+    Notes,
     Page,
     Point,
+    Quote,
     Speaker,
     Task,
     TextBlock,
+    Utterance,
 )
 
 
@@ -69,6 +72,33 @@ def add_note(page: Page, text: str) -> Page:
     """Add a note that the user typed during a call."""
     new = Note(next_note_id(n.id for n in page.notes), Point(text.strip()), is_mine=True)
     return replace(page, notes=(*page.notes, new))
+
+
+def mark_line(page: Page, line: Utterance) -> Page:
+    """Keep this spoken line as a note of the user's. No model is needed."""
+    quote = Quote(line.start, line.speaker, line.text)
+    new = Note(next_note_id(n.id for n in page.notes), Point(line.text), (quote,), True)
+    return replace(page, notes=(*page.notes, new))
+
+
+def take_model_notes(now: Notes, made: Notes) -> Notes:
+    """Join notes the model just returned with the page as it is now.
+
+    A note the user added while the model was thinking keeps its id. A new note from the
+    model that would collide gets a fresh id, so neither is lost.
+    """
+    mine = {note.id: note for note in now if note.is_mine}
+    used = [note.id for note in now]
+    kept: list[Note] = []
+    for note in made:
+        if note.id in mine:
+            kept.append(mine.pop(note.id))
+            continue
+        if note.id in used:
+            note = replace(note, id=next_note_id(used))
+        used.append(note.id)
+        kept.append(note)
+    return tuple(kept) + tuple(mine.values())
 
 
 def next_note_id(used: Iterable[NoteId]) -> NoteId:

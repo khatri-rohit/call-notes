@@ -12,7 +12,7 @@ from callnotes import report
 from callnotes.apps import App
 from callnotes.choices import Choice
 from callnotes.codec import page_to_data
-from callnotes.models import Lines, Page, Speaker, Task
+from callnotes.models import Found, Lines, OpenTask, Page, Speaker, Task
 from callnotes.sources import DeviceNames
 from callnotes.storage import NAME_FORMAT, STAMP_LENGTH, Call, seconds_saved
 from callnotes.store import Kind, PageInfo, Store
@@ -91,6 +91,45 @@ def unheard(page: Page, lines: Lines) -> str:
     if count[Speaker.ME] < FEW_WORDS and not page.notes:
         sentences.append(f"{amount[Speaker.ME]} was heard from your microphone.")
     return " ".join(sentences)
+
+
+TASK_DAYS = 14  # older open tasks hide behind "Show older"
+
+
+def tasks_view(tasks: Sequence[OpenTask], today: date, *, older: bool = False) -> Data:
+    """Describe open tasks for the start page, yours first."""
+    mine: list[Data] = []
+    theirs: list[Data] = []
+    hidden = 0
+    for task in tasks:
+        made = _made(task.page)
+        age = (today - made.date()).days if made else 0
+        if age >= TASK_DAYS and not older:
+            hidden += 1
+            continue
+        item = {
+            "page": task.page,
+            "note": task.note,
+            "text": task.text,
+            "deadline": task.deadline,
+            "heading": task.heading,
+            "day": day(task.page, today),
+        }
+        (mine if task.owner is Speaker.ME else theirs).append(item)
+    return {"mine": mine, "theirs": theirs, "older": hidden}
+
+
+def hits_view(hits: Sequence[Found], today: date) -> list[Data]:
+    """Describe search matches for the start page."""
+    return [
+        {
+            "page": hit.page,
+            "text": hit.text,
+            "at": hit.at,
+            "day": day(hit.page, today),
+        }
+        for hit in hits
+    ]
 
 
 def list_view(pages: Sequence[PageInfo], today: date) -> list[Data]:

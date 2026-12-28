@@ -89,6 +89,7 @@ class Desktop:
         """Start everything else once there is a window."""
         self._window.events.loaded.wait()
         self._events.deliver(self._window.evaluate_js)
+        self._later(self._api.resume_passes)
         with suppress(Exception):  # without an icon, closing the window quits
             self._on_window(self._add_icon)
         for work in (self._watch_calls, self._watch_shortcut):
@@ -230,12 +231,17 @@ class Desktop:
         user32 = ctypes.windll.user32
         if not user32.RegisterHotKey(None, 1, _CTRL_ALT_NO_REPEAT, ord("N")):
             return  # another program uses it
+        user32.RegisterHotKey(None, 2, _CTRL_ALT_NO_REPEAT, ord("M"))
         self._shortcut_thread = ctypes.windll.kernel32.GetCurrentThreadId()
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == _HOTKEY_MESSAGE:
-                self.show()
+                if message.wParam == 2:
+                    self._later(self._api.mark_now)
+                else:
+                    self.show()
         user32.UnregisterHotKey(None, 1)
+        user32.UnregisterHotKey(None, 2)
 
 
 def open_app() -> None:

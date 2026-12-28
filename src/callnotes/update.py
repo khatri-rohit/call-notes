@@ -99,21 +99,27 @@ class Update:
 PartProgress = Callable[[int, int], None]
 
 
-def update(settings: Settings, notes: Notes, earlier: Lines, new: Lines) -> Update:
+def update(
+    settings: Settings,
+    notes: Notes,
+    earlier: Lines,
+    new: Lines,
+    timeout: float | None = None,
+) -> Update:
     """Ask the model what the new lines change, check its reply, and apply it.
 
     When so much was agreed that the reply does not fit, the lines are sent in two halves.
     """
     request = build_request(notes, earlier, new)
     try:
-        reply = llm.ask(settings, build_prompt(settings), request, SCHEMA)
+        reply = llm.ask(settings, build_prompt(settings), request, SCHEMA, timeout=timeout)
     except llm.ReplyTooLong:
         if len(new) < 2:
             raise
         half = len(new) // 2
-        first = update(settings, notes, earlier, new[:half])
+        first = update(settings, notes, earlier, new[:half], timeout=timeout)
         nearby = [*earlier, *new[:half]][-EARLIER_LINES:]
-        second = update(settings, first.notes, nearby, new[half:])
+        second = update(settings, first.notes, nearby, new[half:], timeout=timeout)
         return Update(second.title or first.title, second.notes)
     return apply_reply(notes, [*earlier, *new], reply)
 

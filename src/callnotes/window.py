@@ -32,7 +32,14 @@ from callnotes import (
     sources,
 )
 from callnotes.choices import Remembered
-from callnotes.config import Settings
+from callnotes.config import (
+    PROFILE_KEYS,
+    Settings,
+    load_settings,
+    locked_names,
+    needs_setup,
+    save_profile,
+)
 from callnotes.improver import Improver
 from callnotes.models import BlockId, CallNotesError, NoteId, Page, PageId
 from callnotes.pipeline import Stage, SummarizingPart, Transcribed
@@ -113,7 +120,8 @@ class Api:
         self._state: Idle | InCall = Idle(settings)
         self._speech: Speech | None = None
         self._audio = ThreadPoolExecutor(1, initializer=_join_windows_audio)
-        self._improver = Improver(settings, emit, self._try_describe)
+        self._improver = Improver(settings, emit, self._try_describe, self.is_in_call)
+        self._ask_run = 0
 
     # --- the start page
 
@@ -134,6 +142,24 @@ class Api:
         """List earlier pages, newest first."""
         found = self._store.list(_text(search))
         return {"pages": list_view(found, datetime.now().date())}
+
+    @_safe
+    def search(self, text: object = "") -> Data:
+        """Find sentences and notes that match, newest page first."""
+        from callnotes.view import hits_view
+
+        query = _text(text)
+        return {
+            "hits": hits_view(self._store.hits(query), datetime.now().date()),
+            "pages": list_view(self._store.list(query), datetime.now().date()),
+        }
+
+    @_safe
+    def open_tasks(self, older: object = False) -> Data:
+        """Tasks that are not done, from every page."""
+        from callnotes.view import tasks_view
+
+        return tasks_view(self._store.open_tasks(), datetime.now().date(), older=_flag(older))
 
     # --- a call
 
@@ -216,6 +242,15 @@ class Api:
             _page_id(page),
             lambda p: edit.set_deadline(p, NoteId(_text(note)), _text(deadline)),
         )
+
+    @_safe
+    def mark(self, page: object) -> Data:
+        """Keep the last spoken line as a note of the user's."""
+        name = _page_id(page)
+        lines = self._store.load_lines(name)
+        if not lines:
+            raise CallNotesError("Nothing has been said yet.")
+        return self._change(name, lambda now: edit.mark_line(now, lines[-1]))
 
     @_safe
     def add_note(self, page: object, text: object) -> Data:
@@ -312,15 +347,23 @@ class Api:
 
     @_safe
     def ask(self, page: object, request: object, target: object = None) -> Data:
-        """Carry out a request. This is impossible during a call: InCall cannot ask."""
+        """Start a request. The answer arrives as an asked event, so Stop can run meanwhile."""
         name = _page_id(page)
         words = _text(request)
         block = BlockId(_text(target)) if target is not None else None
-        state = self._idle()
-        before = {b.id for b in self._store.load(name).blocks}
-        changed = state.ask(name, words, block)
-        new = [b.id for b in changed.blocks if b.id not in before]
-        return self._written(name) | {"changed": target or (new[0] if new else None)}
+        self._idle()
+        self._ask_run += 1
+        mine = self._ask_run
+        threading.Thread(
+            target=self._run_ask, args=(mine, name, words, block), daemon=True
+        ).start()
+        return {}
+
+    @_safe
+    def stop_ask(self) -> Data:
+        """Ignore the request that is running. Its answer will not appear."""
+        self._ask_run += 1
+        return {}
 
     @_safe
     def listen(self) -> Data:
@@ -335,6 +378,57 @@ class Api:
 
         self._on_audio(begin)
         return {}
+
+    @_safe
+    def settings_page(self) -> Data:
+        """Describe the settings the window can show and change."""
+        settings = self._settings
+        return {
+            "needs_setup": needs_setup(),
+            "locked": sorted(locked_names()),
+            "in_call": self.is_in_call(),
+            "your_name": settings.your_name,
+            "summary_language": settings.summary_language,
+            "vocabulary": settings.vocabulary,
+            "summary_provider": settings.summary_provider,
+            "summary_url": settings.summary_url,
+            "summary_model": settings.summary_model,
+            "has_api_key": bool(settings.summary_api_key),
+            "language": settings.language,
+            "speech_device": settings.speech_device,
+            "keep_audio": "yes" if settings.keep_audio else "no",
+            "data_dir": str(settings.data_dir),
+            "is_cloud": settings.uses_cloud_summary,
+            "uses_notes": settings.uses_notes,
+            "speech_ready": _speech_ready(settings),
+            "notes_ready": _notes_ready(settings),
+        }
+
+    @_safe
+    def save_settings(self, changes: object, api_key: object = None) -> Data:
+        """Save settings to the Windows profile. A running call keeps what it started with."""
+        if not isinstance(changes, dict):
+            raise CallNotesError("The window asked for something in the wrong form.")
+        parsed = {_setting_name(name): _text(value) for name, value in changes.items()}
+        key = None if api_key is None else _text(api_key)
+        save_profile(parsed, api_key=key)
+        if self.is_in_call():
+            return {"applied": "next"} | self.settings_page()
+        self._reload_settings()
+        return {"applied": "now"} | self.settings_page()
+
+    @_safe
+    def test_notes(self) -> Data:
+        """Check that the notes model answers, without changing anything."""
+        from callnotes import services
+
+        try:
+            services.check_summary_provider(self._settings)
+        except CallNotesError as e:
+            return {"ok": False, "text": str(e)}
+        if not self._settings.uses_notes:
+            return {"ok": True, "text": "No notes model. Recording still works."}
+        return {"ok": True, "text": "The notes model answered."}
 
     @_safe
     def heard(self) -> Data:
@@ -360,11 +454,57 @@ class Api:
         """Whether a call is being recorded."""
         return isinstance(self._state, InCall)
 
+    def resume_passes(self) -> None:
+        """Finish calls that never got the full recording, such as after a restart."""
+        self._improver.resume()
+
+    def mark_now(self) -> Data:
+        """Keep the last spoken line of the running call. Used by the shortcut."""
+        state = self._state
+        if not isinstance(state, InCall):
+            return {}
+        result = self.mark(state.page)
+        page = result.get("page")
+        if isinstance(page, dict):
+            notes = page.get("notes")
+            new = [notes[-1]["id"]] if isinstance(notes, list) and notes else []
+            self._emit({"type": "notes", "new": new} | result)
+        return result
+
+    def _reload_settings(self) -> None:
+        """Load settings again after the window saved them. A running call is unchanged."""
+        self._settings = load_settings()
+        self._store = Store(self._settings)
+        self._improver.use(self._settings)
+        if isinstance(self._state, Idle):
+            self._state = Idle(self._settings)
+
     def close(self) -> None:
         """End a running call, whose recording is saved, and wait for a full pass."""
         self._on_audio(self._end_call)
         self._improver.close()
         self._audio.shutdown(wait=True)
+
+    def _run_ask(self, mine: int, name: PageId, words: str, block: BlockId | None) -> None:
+        """Carry out a request off the window's thread. A newer ask or Stop drops the answer."""
+        try:
+            state = self._idle()
+            before = {b.id for b in self._store.load(name).blocks}
+            changed = state.ask(name, words, block)
+            new = [b.id for b in changed.blocks if b.id not in before]
+            if mine != self._ask_run:
+                return
+            self._emit(
+                {"type": "asked", "changed": block or (new[0] if new else None)}
+                | self._written(name)
+            )
+        except CallNotesError as e:
+            if mine == self._ask_run:
+                self._emit({"type": "asked", "error": str(e), "page": None})
+        except Exception as e:
+            log.unexpected(logging.getLogger("callnotes"), "ask", e)
+            if mine == self._ask_run:
+                self._emit({"type": "asked", "error": "That did not work. Try again.", "page": None})
 
     def _idle(self) -> Idle:
         """Return the idle state, or fail during a call."""
@@ -392,10 +532,20 @@ class Api:
         )
         is_muted = bool(mic.name) and sources.is_muted(mic.name)
         view = start_view(app, speaker, mic, running, speakers, microphones, is_muted)
+        speech_ready = _speech_ready(self._settings)
+        notes_ready = _notes_ready(self._settings)
+        ready, is_ready_problem = _ready_line(
+            self._settings, speech_ready, notes_ready, view["hint"], view["is_problem"]
+        )
         return view | {
             "is_cloud": self._settings.uses_cloud_summary,
             "follows_microphone": not remembered.microphone,
             "follows_speaker": not remembered.speaker,
+            "speech_ready": speech_ready,
+            "notes_ready": notes_ready,
+            "uses_notes": self._settings.uses_notes,
+            "ready": ready,
+            "is_ready_problem": is_ready_problem,
         }
 
     def _picked(self) -> Picked:
@@ -476,6 +626,15 @@ class Api:
                 known = {note.id: note.content for note in before}
                 new = [n.id for n in page.notes if known.get(n.id) != n.content]
                 self._emit({"type": "notes", "new": new} | self._live_page(page))
+            case live.Status(status):
+                self._emit(
+                    {
+                        "type": "status",
+                        "lines": status.lines,
+                        "notes": status.notes,
+                        "reason": status.reason,
+                    }
+                )
             case live.Trouble(message):
                 self._emit({"type": "trouble", "text": message, "is_lasting": False})
             case audio.Silent():
@@ -527,6 +686,56 @@ class Api:
             lines = self._store.load_lines(page)
             pipeline.write_files(self._store.folder(page), saved, lines)
         return self._describe(page)
+
+
+def _speech_ready(settings: Settings) -> bool:
+    """Whether the speech service answers. A short wait, so the start page stays quick."""
+    try:
+        requests.get(f"{settings.speech_url}/v1/models", timeout=0.3)
+        return True
+    except requests.RequestException:
+        return False
+
+
+def _notes_ready(settings: Settings) -> bool:
+    """Whether the notes model answers. Without a model, notes are not expected."""
+    if not settings.uses_notes:
+        return True
+    path = "/api/tags" if settings.summary_provider == "ollama" else "/models"
+    try:
+        requests.get(
+            settings.summary_url + path, headers=settings.summary_headers, timeout=0.3
+        )
+        return True
+    except requests.RequestException:
+        return False
+
+
+def _ready_line(
+    settings: Settings,
+    speech_ready: bool,
+    notes_ready: bool,
+    hint: str,
+    is_problem: bool,
+) -> tuple[str, bool]:
+    """The one sentence beside Start: the most important problem, or Ready."""
+    if not speech_ready:
+        return "Speech to text is not running. Start Docker Desktop.", True
+    if settings.uses_notes and not notes_ready:
+        return "The notes model is not answering.", True
+    if is_problem:
+        return hint, True
+    if not settings.uses_notes:
+        return "Ready. Recording works; notes can follow later.", False
+    return "Ready.", False
+
+
+def _setting_name(value: object) -> str:
+    """Take a setting name the window may save."""
+    name = _text(value)
+    if name not in PROFILE_KEYS:
+        raise CallNotesError(f"There is no setting called {name}.")
+    return name
 
 
 def _join_windows_audio() -> None:

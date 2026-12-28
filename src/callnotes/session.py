@@ -79,6 +79,8 @@ class Idle:
 
     def ask(self, page: PageId, request: str, target: BlockId | None) -> Page:
         """Carry out a request on a page, and save it."""
+        if not self._settings.uses_notes:
+            raise CallNotesError("No notes model is chosen. Open Settings to pick one.")
         store = Store(self._settings)
         before = store.load(page)
         block = ask(self._settings, before, store.load_lines(page), request, target)

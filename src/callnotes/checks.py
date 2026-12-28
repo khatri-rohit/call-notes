@@ -38,7 +38,11 @@ REVENUE = "draw a chart of our revenue this year"
 PLANS = "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
 FOLLOW_UP = "Write the follow-up message"
 
-STEPS = {"The whole call at once": len(LINES), "During the call, 3 lines at a time": 3}
+STEPS = {
+    "The whole call at once": len(LINES),
+    "During the call, 3 lines at a time": 3,
+    "During the call, 1 line at a time": 1,
+}
 
 
 def check_model(settings: Settings) -> dict[str, dict[str, bool]]:

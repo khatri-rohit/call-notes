@@ -70,7 +70,10 @@ def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
         title_is_mine=data["title_is_mine"],
         them=data["them"],
         call=CallInfo(
-            call["app"], datetime.fromisoformat(started) if started else None, call["seconds"]
+            call["app"],
+            datetime.fromisoformat(started) if started else None,
+            call["seconds"],
+            call.get("is_final", True),
         )
         if call
         else None,

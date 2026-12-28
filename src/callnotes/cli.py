@@ -299,6 +299,9 @@ def _print_live(event: session.Event) -> None:
         case live.NewNotes(before, page):
             for change in report.format_changes(before, page.notes, page.them):
                 print(f"        >> {change}")
+        case live.Status(status):
+            if status.reason:
+                print(f"  {status.reason}")
         case live.Trouble(message):
             print(f"  {message}")
         case audio.Switched() | audio.Silent() | audio.HeardAgain() | audio.Failed():

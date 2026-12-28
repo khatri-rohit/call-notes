@@ -87,6 +87,19 @@ def grouped_notes(page: Page) -> list[tuple[str, list[Note]]]:
     return [(name, notes) for name, notes in groups.items() if notes]
 
 
+def pass_summary(before: Notes, after: Notes) -> str:
+    """Say what the full recording changed, or blank if nothing did."""
+    known = {note.id: note.content for note in before}
+    added = sum(1 for note in after if note.id not in known)
+    corrected = sum(1 for note in after if note.id in known and known[note.id] != note.content)
+    parts = []
+    if added:
+        parts.append(f"added {added} note" + ("s" if added != 1 else ""))
+    if corrected:
+        parts.append(f"corrected {corrected}")
+    return f"The full recording {' and '.join(parts)}." if parts else ""
+
+
 def format_changes(before: Notes, after: Notes, them: str) -> list[str]:
     """Write one line for each note that is new or different."""
     known = {note.id: note.content for note in before}

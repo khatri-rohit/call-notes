@@ -177,6 +177,34 @@ def test_search_looks_in_titles_notes_and_conversations(store: Store) -> None:
     assert not store.list("website budget")
 
 
+def test_search_ignores_the_names_of_json_fields(store: Store) -> None:
+    """Searching start or speaker must not list every call that has a transcript."""
+    store.save(PAGE)
+    store.save_lines(NAME, (Utterance(1.0, Speaker.ME, "we agreed on Wednesday"),))
+    assert store.list("start") == []
+    assert store.list("speaker") == []
+    assert [info.id for info in store.list("wednesday")] == [NAME]
+    hits = store.hits("wednesday")
+    assert hits[0].text == "we agreed on Wednesday" and hits[0].at == 1.0
+
+
+def test_open_tasks_are_read_from_the_pages(store: Store) -> None:
+    """There is no second list that can disagree."""
+    store.save(PAGE)
+    tasks = store.open_tasks()
+    assert [task.text for task in tasks] == []  # the only task is already done
+    open_page = dataclasses.replace(
+        PAGE,
+        id=PageId("2026-01-06_101500"),
+        notes=(Note(NoteId("i1"), Task("Send text", Speaker.ME, "Wed")),),
+        revision=0,
+    )
+    store.save(open_page)
+    found = store.open_tasks()
+    assert found[0].text == "Send text" and found[0].page == open_page.id
+    assert found[0].owner is Speaker.ME
+
+
 def test_find_never_guesses(store: Store) -> None:
     """No name means the newest page with notes. An unclear one lists the choices."""
     with pytest.raises(CallNotesError, match="no notes yet"):

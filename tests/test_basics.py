@@ -10,7 +10,7 @@ from callnotes import apps, wav
 from callnotes.apps import App, follow_sound, match_app
 from callnotes.audio import missing_samples
 from callnotes.cli import build_parser
-from callnotes.config import load_settings
+from callnotes.config import load_settings, needs_setup, save_profile
 from callnotes.models import CallNotesError, Speaker, Utterance
 from callnotes.report import format_transcript
 from callnotes.sources import AudioDevice, match_name
@@ -76,6 +76,35 @@ def test_recordings_keep_their_file_names(tmp_path: Path) -> None:
 def test_defaults_work_and_keep_data_on_this_pc(tmp_path: Path) -> None:
     """A new user without .env must get valid settings that do not use the cloud."""
     assert not load_settings(tmp_path, {}).uses_cloud_summary
+
+
+def test_notes_can_be_turned_off(tmp_path: Path) -> None:
+    """Recording still works when nobody writes notes yet."""
+    settings = load_settings(tmp_path, {"CALLNOTES_SUMMARY_PROVIDER": "none"})
+    assert not settings.uses_notes and not settings.uses_cloud_summary
+
+
+def test_profile_beats_defaults_and_env_beats_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window writes the profile; .env still wins for developers."""
+    roam = tmp_path / "roam"
+    env = {"APPDATA": str(roam), "CALLNOTES_DATA_DIR": str(tmp_path)}
+    save_profile({"YOUR_NAME": "Priya"}, environment=env)
+    assert load_settings(tmp_path, env).your_name == "Priya"
+    (tmp_path / ".env").write_text("YOUR_NAME=Sam\n", encoding="utf-8")
+    assert load_settings(tmp_path, env).your_name == "Sam"
+    assert not needs_setup(tmp_path, env)
+
+
+def test_new_user_without_env_uses_the_windows_folder(tmp_path: Path) -> None:
+    """Developers with .env keep their data where it is."""
+    local = tmp_path / "local"
+    roam = tmp_path / "roam"
+    env = {"LOCALAPPDATA": str(local), "APPDATA": str(roam)}
+    settings = load_settings(tmp_path, env)
+    assert settings.data_dir == (local / "call-notes").resolve()
+    assert needs_setup(tmp_path, env)
 
 
 def test_env_file_beats_defaults_and_variables_beat_env_file(tmp_path: Path) -> None:

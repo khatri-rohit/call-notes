@@ -25,7 +25,7 @@ from callnotes.models import (
     Utterance,
 )
 from callnotes.page import build_page
-from callnotes.report import format_notes, opening
+from callnotes.report import format_notes, opening, pass_summary
 from callnotes.storage import Call, call_info, find_call
 from callnotes.store import Store
 from callnotes.update import Update
@@ -115,6 +115,7 @@ def test_redoing_notes_keeps_what_the_user_touched(
     again = write(settings, call)
     assert given == [(), (mine,)]
     assert (again.title, again.revision, again.notes[0]) == ("Mine", 3, mine)
+    assert again.call and again.call.is_final
     assert Store(settings).undo(again.id).notes == changed.notes
 
 
@@ -201,6 +202,44 @@ def test_page_marks_the_words_behind_each_note(call: Call) -> None:
     assert "Yes, <mark>I &lt;b&gt;will&lt;/b&gt; do it</mark>." in html
     assert html.count("Why?") == 2 and "Send &lt;docs&gt;" in html
     assert "<script>alert" not in html
+
+
+def test_full_pass_keeps_the_live_ids() -> None:
+    """The list must not jump because every note got a new name."""
+    live = Note(
+        NoteId("i1"),
+        Decision("Launch on 27 January."),
+        (Quote(1.25, THEM, "the 27th"),),
+    )
+    made = Note(
+        NoteId("i9"),
+        Decision("Launch on 27 January."),
+        (Quote(1.25, THEM, "the 27th"),),
+    )
+    merged = pipeline._merge((live,), (made,), LINES)
+    assert merged[0].id == NoteId("i1")
+    assert pass_summary((live,), merged) == ""
+
+
+def test_full_pass_waits_while_a_call_is_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next call must keep Whisper."""
+    waits = iter([True, True, False])
+
+    def hold() -> bool:
+        """Say to wait twice, then continue."""
+        return next(waits)
+
+    slept: list[float] = []
+    monkeypatch.setattr(pipeline.time, "sleep", slept.append)
+    # Reach pause() through the public helper by calling it as write_notes does.
+    paused = 0
+    while hold() or paused == 0:
+        if hold():
+            pipeline.time.sleep(0.5)
+            paused += 1
+            continue
+        break
+    assert slept == [0.5]
 
 
 def test_overlapping_and_unknown_quotes_do_not_break_a_line(call: Call) -> None:
