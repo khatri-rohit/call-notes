@@ -79,8 +79,8 @@ After **End call**, the notes are made again from the full recording. Then you c
 - tick a task, or click any text to correct it: a note, a date, the title or the other person's
   name. The app never changes a note that you touched,
 - ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
-  a chart. Type it, or press Alt + A, say it, and press Alt + A again. Holding **Speak** or
-  Ctrl + Space works too,
+  a chart. Type it and press **Enter**. Or press **Speak**, say it, press again, then Enter.
+  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter,
 - click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
 - go back with **Undo** or Ctrl + Z.
 
@@ -93,10 +93,10 @@ To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.e
 
 ## Choose what gets recorded
 
-| In the notes | Comes from |
-|---|---|
-| **Me** | The microphone you choose |
-| **Them** | One app, or everything played on the speaker or headset you choose |
+| In the notes | Comes from                                                         |
+| ------------ | ------------------------------------------------------------------ |
+| **Me**       | The microphone you choose                                          |
+| **Them**     | One app, or everything played on the speaker or headset you choose |
 
 Nothing else is recorded. By default, these are your Windows default devices.
 
@@ -157,14 +157,14 @@ If your microphone is unplugged, recording goes on with the one that Windows use
 
 Each call gets its own folder, named after its date and time, in `../call-notes-data/calls`:
 
-| File                 | Contents                                           |
-| -------------------- | -------------------------------------------------- |
-| `notes.html`         | The page that opens after the call                 |
-| `notes.md`           | The same notes as plain text, with the transcript  |
-| `transcript.txt`     | The transcript alone                               |
-| `me.wav`, `them.wav` | The two recordings, about 230 MB per hour together |
+| File                           | Contents                                                  |
+| ------------------------------ | --------------------------------------------------------- |
+| `notes.html`                   | The page that opens after the call                        |
+| `notes.md`                     | The same notes as plain text, with the transcript         |
+| `transcript.txt`               | The transcript alone                                      |
+| `me.wav`, `them.wav`           | The two recordings, about 230 MB per hour together        |
 | `page.json`, `transcript.json` | The same notes and transcript as data, for other programs |
-| `history`            | Earlier versions of the notes, kept when you redo them |
+| `history`                      | Earlier versions of the notes, kept when you redo them    |
 
 Under each note, **Why?** shows what was said, with the important words marked in yellow. A note
 without **Why?** is one whose words were not found in the transcript, so check it yourself.
@@ -198,25 +198,25 @@ your summary model again.
 
 Run them in the project folder. They are the same in PowerShell and Git Bash.
 
-| Command                         | What it does                                                      |
-| ------------------------------- | ----------------------------------------------------------------- |
-| `uv run callnotes app`          | Open the window. `uv run callnotes-app` does it without a terminal |
-| `uv run callnotes record --live` | Show lines and notes during the call                             |
-| `uv run callnotes record`       | Record until you press Enter, then write the notes                |
-| `uv run callnotes process`      | Redo the notes of the latest call. Add a folder name for another  |
-| `uv run callnotes list`         | List your notes. Add words to search                              |
-| `uv run callnotes show`         | Show the latest notes. Add a name or words for others, `--copy` to copy |
-| `uv run callnotes record --app cliq` | Record only that app and your microphone                     |
-| `uv run callnotes apps`         | List the apps that can be recorded                                |
-| `uv run callnotes devices`      | List microphones and speakers                                     |
-| `uv run callnotes check-model`  | Test the summary model with a made-up call                        |
-| `uv run callnotes settings`     | Check your settings and show the active values                    |
-| `uv run callnotes status`       | Show whether the speech container runs, and disk use              |
-| `uv run callnotes start`        | Start the speech container early, which saves time after the call |
-| `uv run callnotes stop`         | Stop it, to free GPU and memory                                   |
-| `uv run callnotes clean calls`  | Permanently delete all recordings and notes, after asking         |
-| `uv run callnotes clean pages`  | Permanently delete pages without a call, after asking      |
-| `uv run callnotes clean models` | Delete the speech model, after asking. `all` deletes everything   |
+| Command                              | What it does                                                            |
+| ------------------------------------ | ----------------------------------------------------------------------- |
+| `uv run callnotes app`               | Open the window. `uv run callnotes-app` does it without a terminal      |
+| `uv run callnotes record --live`     | Show lines and notes during the call                                    |
+| `uv run callnotes record`            | Record until you press Enter, then write the notes                      |
+| `uv run callnotes process`           | Redo the notes of the latest call. Add a folder name for another        |
+| `uv run callnotes list`              | List your notes. Add words to search                                    |
+| `uv run callnotes show`              | Show the latest notes. Add a name or words for others, `--copy` to copy |
+| `uv run callnotes record --app cliq` | Record only that app and your microphone                                |
+| `uv run callnotes apps`              | List the apps that can be recorded                                      |
+| `uv run callnotes devices`           | List microphones and speakers                                           |
+| `uv run callnotes check-model`       | Test the summary model with a made-up call                              |
+| `uv run callnotes settings`          | Check your settings and show the active values                          |
+| `uv run callnotes status`            | Show whether the speech container runs, and disk use                    |
+| `uv run callnotes start`             | Start the speech container early, which saves time after the call       |
+| `uv run callnotes stop`              | Stop it, to free GPU and memory                                         |
+| `uv run callnotes clean calls`       | Permanently delete all recordings and notes, after asking               |
+| `uv run callnotes clean pages`       | Permanently delete pages without a call, after asking                   |
+| `uv run callnotes clean models`      | Delete the speech model, after asking. `all` deletes everything         |
 
 ## Settings
 
@@ -224,26 +224,26 @@ Settings live in `.env`, which is not in Git, so your own values stay private. A
 leave out uses the default from [.env.example](.env.example). Mistakes are reported before
 a recording starts.
 
-| Setting                 | Meaning                                                                  |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `DATA_DIR`              | Folder for recordings, notes and the speech model. A full path works too |
-| `KEEP_AUDIO`            | `no` permanently deletes the audio once the notes are written            |
-| `OPEN_NOTES`            | `yes` opens the notes in the browser when they are ready                 |
-| `MICROPHONE`, `SPEAKER` | Part of a device name. Blank uses the Windows default                    |
-| `APP`                   | Record only this app instead of the whole speaker, such as `cliq`        |
-| `SPEECH_DEVICE`         | `cuda` for an NVIDIA GPU, `cpu` for any PC (much slower)                 |
-| `SPEECH_MODEL`          | Whisper model in faster-whisper format                                   |
-| `LANGUAGE`              | Language spoken, such as `en` or `hi`. Blank detects it                  |
+| Setting                 | Meaning                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `DATA_DIR`              | Folder for recordings, notes and the speech model. A full path works too                |
+| `KEEP_AUDIO`            | `no` permanently deletes the audio once the notes are written                           |
+| `OPEN_NOTES`            | `yes` opens the notes in the browser when they are ready                                |
+| `MICROPHONE`, `SPEAKER` | Part of a device name. Blank uses the Windows default                                   |
+| `APP`                   | Record only this app instead of the whole speaker, such as `cliq`                       |
+| `SPEECH_DEVICE`         | `cuda` for an NVIDIA GPU, `cpu` for any PC (much slower)                                |
+| `SPEECH_MODEL`          | Whisper model in faster-whisper format                                                  |
+| `LANGUAGE`              | Language spoken, such as `en` or `hi`. Blank detects it                                 |
 | `VOCABULARY`            | Names and terms that get misheard, separated by commas. The notes then spell them right |
-| `SPEECH_PORT`           | Port of the speech container. Change it if 8010 is taken                 |
-| `SPEECH_MEMORY`         | Most memory the speech container may use                                 |
-| `SPEECH_IDLE_SECONDS`   | Idle time before the speech model leaves the GPU. `stop` frees it at once |
-| `SUMMARY_PROVIDER`      | `ollama`, or `openai` for any OpenAI-compatible provider                 |
-| `SUMMARY_URL`           | Address of the provider                                                  |
-| `SUMMARY_MODEL`         | Model that writes the notes                                              |
-| `SUMMARY_API_KEY`       | Secret key for a cloud provider. Keep it in `.env` only                  |
-| `SUMMARY_LANGUAGE`      | Language the notes are written in                                        |
-| `YOUR_NAME`             | Your name on calls, so tasks given to you by name count as yours         |
+| `SPEECH_PORT`           | Port of the speech container. Change it if 8010 is taken                                |
+| `SPEECH_MEMORY`         | Most memory the speech container may use                                                |
+| `SPEECH_IDLE_SECONDS`   | Idle time before the speech model leaves the GPU. `stop` frees it at once               |
+| `SUMMARY_PROVIDER`      | `ollama`, or `openai` for any OpenAI-compatible provider                                |
+| `SUMMARY_URL`           | Address of the provider                                                                 |
+| `SUMMARY_MODEL`         | Model that writes the notes                                                             |
+| `SUMMARY_API_KEY`       | Secret key for a cloud provider. Keep it in `.env` only                                 |
+| `SUMMARY_LANGUAGE`      | Language the notes are written in                                                       |
+| `YOUR_NAME`             | Your name on calls, so tasks given to you by name count as yours                        |
 
 `uv run callnotes settings` checks everything and shows what is active.
 
@@ -278,20 +278,20 @@ export CALLNOTES_SUMMARY_MODEL=llama3.1:8b      # Git Bash
 Your recording is saved before anything else happens. If a later step fails, fix the cause
 and run `uv run callnotes process`.
 
-| Problem                                 | What to do                                                                                                      |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The `them` meter stays flat | The call plays in another app or on another speaker. [Choose it](#choose-what-gets-recorded) |
-| "The app ... is not running" | Open the app first. `uv run callnotes apps` shows the exact name |
-| "Windows cannot record this app" | Record the whole speaker instead, with `--speaker` |
-| The `me` meter stays flat | [Choose another microphone](#choose-what-gets-recorded), and check that Windows lets desktop apps use it |
-| "Is Docker Desktop running?"            | Start Docker Desktop and wait until it is ready                                                                 |
-| Docker reports a GPU or NVIDIA error    | Update the NVIDIA driver, or set `SPEECH_DEVICE=cpu`                                                            |
-| Docker says the port is in use          | Set another `SPEECH_PORT`                                                                                       |
-| "The summary provider is not answering" | Start Ollama, or correct `SUMMARY_URL`                                                                          |
-| "Ollama does not have ..."              | Run the `ollama pull` command it shows                                                                          |
-| "refused SUMMARY_API_KEY"               | Correct the key in `.env`                                                                                       |
-| Names or terms are misheard             | Add them to `VOCABULARY`                                                                                        |
-| The wrong language is detected          | Set `LANGUAGE`, for example `en` or `hi`                                                                        |
+| Problem                                 | What to do                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| The `them` meter stays flat             | The call plays in another app or on another speaker. [Choose it](#choose-what-gets-recorded)             |
+| "The app ... is not running"            | Open the app first. `uv run callnotes apps` shows the exact name                                         |
+| "Windows cannot record this app"        | Record the whole speaker instead, with `--speaker`                                                       |
+| The `me` meter stays flat               | [Choose another microphone](#choose-what-gets-recorded), and check that Windows lets desktop apps use it |
+| "Is Docker Desktop running?"            | Start Docker Desktop and wait until it is ready                                                          |
+| Docker reports a GPU or NVIDIA error    | Update the NVIDIA driver, or set `SPEECH_DEVICE=cpu`                                                     |
+| Docker says the port is in use          | Set another `SPEECH_PORT`                                                                                |
+| "The summary provider is not answering" | Start Ollama, or correct `SUMMARY_URL`                                                                   |
+| "Ollama does not have ..."              | Run the `ollama pull` command it shows                                                                   |
+| "refused SUMMARY_API_KEY"               | Correct the key in `.env`                                                                                |
+| Names or terms are misheard             | Add them to `VOCABULARY`                                                                                 |
+| The wrong language is detected          | Set `LANGUAGE`, for example `en` or `hi`                                                                 |
 
 ## How it works
 
@@ -316,39 +316,39 @@ saved before anything else happens, so a later failure never costs you the call.
 
 Read the files in `src/callnotes` in this order. Each one only uses those above it.
 
-| File               | Job                                                                |
-| ------------------ | ------------------------------------------------------------------ |
-| `models.py`        | The data: `Utterance` (a spoken line), `Note`, `Quote`, `Page`     |
-| `config.py`        | Reads and checks the settings                                      |
-| `wav.py`           | The one audio format used everywhere                               |
-| `storage.py`       | Where files live: `Call` is one call's folder, and safe writes     |
-| `apps.py`          | Finds running apps, and which of their processes makes sound       |
-| `loopback.py`      | Records one app, through Windows                                   |
-| `sources.py`       | What can be recorded: a microphone, a speaker or one app           |
-| `audio.py`         | Records: `Track` is one side, `Recorder` is both                   |
-| `transcription.py` | Recordings to timed lines of text                                  |
-| `llm.py`           | Sends a request to the language model, and reads its JSON          |
-| `edit.py`          | What you can change on a page yourself                             |
-| `update.py`        | Notes so far and new lines to better notes, including the prompt   |
-| `recycle.py`       | Moves a folder to the Windows recycle bin                          |
-| `codec.py`         | Turns a page into JSON and back                                    |
-| `report.py`        | A page to Markdown, and its opening sentence                       |
-| `store.py`         | Saves, finds and undoes pages. Reads calls from older versions     |
-| `samples.py`       | Made-up calls that `check-model` uses                              |
-| `page.py`          | A page to the web page, using `page.html`                          |
-| `clipboard.py`     | Copies text                                                        |
+| File               | Job                                                                 |
+| ------------------ | ------------------------------------------------------------------- |
+| `models.py`        | The data: `Utterance` (a spoken line), `Note`, `Quote`, `Page`      |
+| `config.py`        | Reads and checks the settings                                       |
+| `wav.py`           | The one audio format used everywhere                                |
+| `storage.py`       | Where files live: `Call` is one call's folder, and safe writes      |
+| `apps.py`          | Finds running apps, and which of their processes makes sound        |
+| `loopback.py`      | Records one app, through Windows                                    |
+| `sources.py`       | What can be recorded: a microphone, a speaker or one app            |
+| `audio.py`         | Records: `Track` is one side, `Recorder` is both                    |
+| `transcription.py` | Recordings to timed lines of text                                   |
+| `llm.py`           | Sends a request to the language model, and reads its JSON           |
+| `edit.py`          | What you can change on a page yourself                              |
+| `update.py`        | Notes so far and new lines to better notes, including the prompt    |
+| `recycle.py`       | Moves a folder to the Windows recycle bin                           |
+| `codec.py`         | Turns a page into JSON and back                                     |
+| `report.py`        | A page to Markdown, and its opening sentence                        |
+| `store.py`         | Saves, finds and undoes pages. Reads calls from older versions      |
+| `samples.py`       | Made-up calls that `check-model` uses                               |
+| `page.py`          | A page to the web page, using `page.html`                           |
+| `clipboard.py`     | Copies text                                                         |
 | `ask.py`           | A request to a table, diagram, chart or text, including the prompts |
-| `services.py`      | Starts Whisper, checks the summary provider                        |
-| `checks.py`        | Tests a language model with a made-up call                         |
-| `pipeline.py`      | All steps after a recording, without printing                      |
-| `live.py`          | Follows a growing recording: lines and notes during the call       |
-| `choices.py`       | Which app and devices the window chooses, and why                  |
-| `session.py`       | Whether a call is running, and what is possible then               |
-| `view.py`          | Pages as plain data for the window                                 |
-| `improver.py`      | Runs the full pass of a finished call, one at a time               |
-| `window.py`, `ui/` | What the window can ask for, and the window's page                 |
-| `desktop.py`       | The window itself, its icon, the shortcut and the offer            |
-| `cli.py`           | The commands, and everything printed on screen                     |
+| `services.py`      | Starts Whisper, checks the summary provider                         |
+| `checks.py`        | Tests a language model with a made-up call                          |
+| `pipeline.py`      | All steps after a recording, without printing                       |
+| `live.py`          | Follows a growing recording: lines and notes during the call        |
+| `choices.py`       | Which app and devices the window chooses, and why                   |
+| `session.py`       | Whether a call is running, and what is possible then                |
+| `view.py`          | Pages as plain data for the window                                  |
+| `improver.py`      | Runs the full pass of a finished call, one at a time                |
+| `window.py`, `ui/` | What the window can ask for, and the window's page                  |
+| `desktop.py`       | The window itself, its icon, the shortcut and the offer             |
+| `cli.py`           | The commands, and everything printed on screen                      |
 
 ### Check your changes
 

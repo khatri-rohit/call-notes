@@ -129,9 +129,6 @@ td.new,th.new{background:linear-gradient(var(--hi),var(--hi)) -6px 50%/100% 70% 
   .cap .bad{position:absolute;left:0;right:0;bottom:100%;white-space:normal;font-size:16px;padding:9px 20px}
   #now{z-index:2}
   }
-#try{position:absolute;left:0;right:0;bottom:100%;background:var(--bg);border-top:1px solid var(--hair);padding:12px 11px 12px 0}
-#try .wrap{display:grid;height:auto;gap:0;justify-items:start}
-#try button{font-weight:400;font-size:17px;text-align:left;min-height:40px;white-space:normal}
 #toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:6px;z-index:9;max-width:calc(100vw - 30px)}
 #toast:empty{display:none}
 @media(max-width:820px){.row{grid-template-columns:58px minmax(0,1fr);gap:0 12px}

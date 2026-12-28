@@ -107,7 +107,9 @@ def test_problem_is_an_answer_and_not_a_crash(api: Api) -> None:
     assert api.call_state() == {"call": None}
 
 
-def test_request_is_impossible_during_a_call(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_request_is_impossible_during_a_call(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """InCall has no way to ask, so nothing that is said in a call can become a command."""
     assert not hasattr(InCall, "ask") and not hasattr(InCall, "listen")
     monkeypatch.setattr(api, "_state", object.__new__(InCall))
@@ -153,10 +155,20 @@ def test_every_event_and_kind_is_known_to_the_window(
     source = Path(window.__file__).read_text(encoding="utf-8")
     desktop = Path(window.__file__).with_name("desktop.py").read_text(encoding="utf-8")
     for name in set(re.findall(r'"type": "(\w+)"', source + desktop)):
-        assert f"case '{name}'" in script, name
-    called = re.findall(r"api\('(\w+)'|change\('(\w+)'|pywebview\.api\.(\w+)\(", script)
+        assert f"case '{name}'" in script or f'case "{name}"' in script, name
+    called = re.findall(
+        r"""api\(['"](\w+)['"]|change\(['"](\w+)['"]|pywebview\.api\.(\w+)\(""", script
+    )
     for name in {name for names in called for name in names if name}:
         assert callable(getattr(Api, name, None)), name
+
+
+def test_spoken_request_waits_for_enter() -> None:
+    """Stopping the microphone puts words in the line. Enter sends them."""
+    page = (UI / "page.js").read_text(encoding="utf-8")
+    assert "ask(a.text)" not in page
+    assert 'id="send"' in page
+    assert "say.value = a.text" in page
 
 
 def test_window_loads_nothing_from_the_internet() -> None:
@@ -186,7 +198,12 @@ def test_each_call_is_offered_once() -> None:
 def test_day_is_short_and_clear() -> None:
     """The year appears only when it is another one."""
     today = date(2026, 1, 5)
-    names = ["2026-01-05_1", "2026-01-04_101500-page", "2026-01-02_101500", "2025-12-24_101500"]
+    names = [
+        "2026-01-05_1",
+        "2026-01-04_101500-page",
+        "2026-01-02_101500",
+        "2025-12-24_101500",
+    ]
     shown = [day(name, today) for name in names]
     assert shown == ["", "Yesterday", "Friday", "24 Dec 2025"]
 
@@ -204,8 +221,13 @@ def test_full_pass_keeps_touched_notes_without_repeating_them() -> None:
         (Quote(0.6, ME, "I will send the pricing texts by Tuesday"),),
     )
     other = Note(NoteId("i2"), Point("New"))
-    merged = pipeline._merge((mine, Note(NoteId("i5"), Point("old"))), (again, other), lines)
-    assert [(n.id, n.content.text) for n in merged] == [("i1", "Send text"), ("i2", "New")]
+    merged = pipeline._merge(
+        (mine, Note(NoteId("i5"), Point("old"))), (again, other), lines
+    )
+    assert [(n.id, n.content.text) for n in merged] == [
+        ("i1", "Send text"),
+        ("i2", "New"),
+    ]
     assert merged[0].quotes == (found,)
     assert requote(QUOTE, [Utterance(40, ME, LINES[0].text)]) is None
     assert requote(QUOTE, [Utterance(1, THEM, LINES[0].text)]) is None
@@ -217,9 +239,9 @@ def test_silent_side_is_said_plainly() -> None:
     page = Page(NAME, call=CallInfo("Cursor", None, 40))
     few = [Utterance(0, THEM, "Yeah,"), Utterance(2, ME, "Yes, that is a long story.")]
     assert unheard(page, few).startswith("Almost nothing was heard from Cursor.")
-    assert "microphone" in unheard(page, []) and "Nothing was heard from Cursor" in unheard(
+    assert "microphone" in unheard(
         page, []
-    )
+    ) and "Nothing was heard from Cursor" in unheard(page, [])
     both = [*few, Utterance(5, THEM, "This is what we built so far.")]
     assert unheard(page, both) == ""
     # Listening to a talk without saying a word is fine when there are notes.
@@ -312,7 +334,9 @@ def test_full_pass_runs_once_at_a_time(
     assert emitted[0]["id"] == NAME and not improver.is_running(NAME)
 
 
-def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_full_pass_hides_the_inner_error(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A path or address in the exception must not reach the window."""
 
     def fail(*_args: Any) -> None:
@@ -321,11 +345,17 @@ def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(pipeline, "write_notes", fail)
     sent: list[Data] = []
-    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
-    assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
+    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(
+        NAME, "Cursor"
+    )
+    assert (
+        sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
+    )
 
 
-def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path: Path) -> None:
+def test_log_holds_problems_and_nothing_of_the_call(
+    settings: Settings, tmp_path: Path
+) -> None:
     """Support asks for this file, so it must name the error and never the words spoken."""
     logger = log.start(tmp_path / "logs")
     log.problem(logger, "Looking for a call", OSError("device gone"))
