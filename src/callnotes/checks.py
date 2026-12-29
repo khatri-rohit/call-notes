@@ -1,5 +1,7 @@
-"""Test a language model with a made-up call before trusting it with real ones."""
+"""Test a language model with made-up calls before trusting it with real ones."""
 
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import replace
 
 from callnotes.ask import change_block, create_block
@@ -11,23 +13,28 @@ from callnotes.models import (
     Decision,
     DiagramBlock,
     Edge,
+    Lines,
     Node,
     NodeKind,
+    Note,
+    NoteId,
     Notes,
     Page,
     PageId,
+    Point,
     Question,
+    Quote,
     Speaker,
     TableBlock,
     Task,
     TextBlock,
 )
-from callnotes.samples import DETAILS, FINISHED, LAUNCH
+from callnotes.review import check_notes, tidy_notes
+from callnotes.samples import CROSSED, DETAILS, EXPLAINED, FINISHED, LAUNCH, MIXED
 from callnotes.update import EARLIER_LINES, update
 
 LINES = LAUNCH
 
-# How many lines the model gets at a time.
 # What is asked on an empty page, and what must come back.
 SIGNUP = (
     "make a flow chart of our signup process, first they visit the site, then create an "
@@ -38,6 +45,7 @@ REVENUE = "draw a chart of our revenue this year"
 PLANS = "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
 FOLLOW_UP = "Write the follow-up message"
 
+# How many lines the model gets at a time.
 STEPS = {
     "The whole call at once": len(LINES),
     "During the call, 3 lines at a time": 3,
@@ -45,10 +53,24 @@ STEPS = {
 }
 
 
-def check_model(settings: Settings) -> dict[str, dict[str, bool]]:
-    """Write notes for the made-up call in each way the app does. Returns, for each way,
-    the questions and whether they passed. The notes are in English, because judge() looks
-    for English words."""
+def check_model(
+    settings: Settings, runs: int, on_run: Callable[[int], None]
+) -> dict[str, Counter[str]]:
+    """Write notes for the made-up calls several times, because a model can be right by
+    chance. Returns, for each way, how often each question passed."""
+    results: dict[str, Counter[str]] = {}
+    for number in range(1, runs + 1):
+        on_run(number)
+        for way, answers in _check_once(settings).items():
+            counts = results.setdefault(way, Counter())
+            for question, passed in answers.items():
+                counts[question] += passed
+    return results
+
+
+def _check_once(settings: Settings) -> dict[str, dict[str, bool]]:
+    """Ask for notes in each way the app does. Returns, for each way, the questions and
+    whether they passed. The notes are in English, because judge() looks for English words."""
     settings = replace(settings, summary_language="English")
     results = {name: judge(_take_notes(settings, step)) for name, step in STEPS.items()}
     details = update(settings, (), [], DETAILS).notes
@@ -56,6 +78,10 @@ def check_model(settings: Settings) -> dict[str, dict[str, bool]]:
     return results | {
         "A call with many details": judge_details(details),
         "A call in which work is finished": judge_finished(finished),
+        "People who correct each other": judge_crossed(_take_notes(settings, 2, CROSSED)),
+        "Hindi and English": judge_mixed(_take_notes(settings, 2, MIXED)),
+        "A long explanation": judge_explained(settings, _take_notes(settings, 2, EXPLAINED)),
+        "Notes that say the opposite": judge_second_look(settings),
         "Requests": check_requests(settings),
     }
 
@@ -83,6 +109,66 @@ def judge_finished(notes: Notes) -> dict[str, bool]:
         "My open task is not": any(t.owner is Speaker.ME and not t.done for t in tasks),
         "The problem with the account is there": _mentions(notes, "personal"),
         "What is still to be tested is there": _mentions(notes, "payment"),
+    }
+
+
+def judge_crossed(notes: Notes) -> dict[str, bool]:
+    """Check that the last word counts, and not the first guess."""
+    return {
+        "The corrected limit is used": _mentions(notes, "25") or _mentions(notes, "twenty"),
+        "The export problem is there": _mentions(notes, "archived"),
+        "The retry button goes": _mentions(notes, "remove", "retry"),
+        "The export is their task": _mentions(notes, "export", kind=Task),
+    }
+
+
+def judge_mixed(notes: Notes) -> dict[str, bool]:
+    """Check that a mixed language is understood."""
+    return {
+        "The date filter is a task": _mentions(notes, "date filter", kind=Task),
+        "The export button moves": _mentions(notes, "export button", "above"),
+        "The demo is on Monday": _mentions(notes, "monday"),
+    }
+
+
+def judge_explained(settings: Settings, notes: Notes) -> dict[str, bool]:
+    """Check that a long list gets shorter without losing what matters."""
+    tidy = tidy_notes(settings, notes)
+    return {
+        "The list gets shorter": len(tidy) < 0.8 * len(notes),
+        "The new rule for invoices stays": _mentions(tidy, "invoice", "customer"),
+        "What is not tested stays": _mentions(tidy, "email", "test"),
+        "The task stays": any(isinstance(note.content, Task) for note in tidy),
+    }
+
+
+# Notes of CROSSED, by line: what is wrong in the first ones was only a guess in the call.
+_WRONG = {
+    3: "Extra columns are saved to the notes column",
+    9: "Size limit is ten megabytes",
+    14: "Export includes archived customers",
+}
+_RIGHT = {
+    11: "Size limit is twenty-five megabytes",
+    20: "Remove the retry button",
+    22: "Login page stays unchanged until March",
+}
+
+
+def judge_second_look(settings: Settings) -> dict[str, bool]:
+    """Check that wrong notes are corrected, and right ones are left alone."""
+    notes = tuple(
+        Note(
+            NoteId(f"i{n}"),
+            Point(text),
+            (Quote(CROSSED[n].start, CROSSED[n].speaker, CROSSED[n].text),),
+        )
+        for n, text in (_WRONG | _RIGHT).items()
+    )
+    after = {note.content.text for note in check_notes(settings, notes, CROSSED)}
+    return {
+        "Each wrong note is corrected": after.isdisjoint(_WRONG.values()),
+        "Each right note stays": after.issuperset(_RIGHT.values()),
     }
 
 
@@ -136,12 +222,12 @@ def _edges(block: Block) -> tuple[Edge, ...]:
     return block.edges if isinstance(block, DiagramBlock) else ()
 
 
-def _take_notes(settings: Settings, step: int) -> Notes:
-    """Send the made-up call a few lines at a time, as if it were live."""
+def _take_notes(settings: Settings, step: int, lines: Lines = LINES) -> Notes:
+    """Send a made-up call a few lines at a time, as if it were live."""
     notes: Notes = ()
-    for start in range(0, len(LINES), step):
-        earlier = LINES[max(0, start - EARLIER_LINES) : start]
-        notes = update(settings, notes, earlier, LINES[start : start + step]).notes
+    for start in range(0, len(lines), step):
+        earlier = lines[max(0, start - EARLIER_LINES) : start]
+        notes = update(settings, notes, earlier, lines[start : start + step]).notes
     return notes
 
 

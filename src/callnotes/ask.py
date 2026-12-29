@@ -29,6 +29,8 @@ from callnotes.models import (
 from callnotes.report import format_notes, format_transcript
 
 MAX_TRANSCRIPT_CHARS = 60_000  # of a longer call, only the notes and their quotes are sent
+# A local Ollama cuts off what does not fit into llm.LOCAL_CONTEXT_TOKENS, without an error.
+MAX_LOCAL_CHARS = 24_000
 MAX_NODES = 40
 MAX_CELLS = 600
 
@@ -100,7 +102,9 @@ def ask(
 def create_block(settings: Settings, page: Page, lines: Lines, request: str) -> Block:
     """Ask for a new block, or keep the words of the request if that fails."""
     name = new_block_id(page)
-    text = json.dumps({"page": _describe(page, lines), "request": request}, ensure_ascii=False)
+    text = json.dumps(
+        {"page": _describe(settings, page, lines), "request": request}, ensure_ascii=False
+    )
     wants_message = bool(_MESSAGE_WORDS.search(request) and _WRITING_WORDS.search(request))
     for _ in range(2):
         block = _read(name, llm.ask(settings, _prompt(CREATE, page), text, SCHEMA))
@@ -238,10 +242,11 @@ def _prompt(prompt: str, page: Page) -> str:
     return f'{prompt}\n- The page is about a call. The other person is called "{page.them}".'
 
 
-def _describe(page: Page, lines: Lines) -> str:
+def _describe(settings: Settings, page: Page, lines: Lines) -> str:
     """Write the page for the model. A very long call is shortened to its notes and quotes."""
     transcript = format_transcript(lines)
-    if len(transcript) > MAX_TRANSCRIPT_CHARS:
+    is_local = settings.summary_provider == "ollama" and not settings.uses_cloud_summary
+    if len(transcript) > (MAX_LOCAL_CHARS if is_local else MAX_TRANSCRIPT_CHARS):
         quotes = (f"{q.speaker}: {q.text}" for note in page.notes for q in note.quotes)
         transcript = "\n".join(quotes)
     return f"{format_notes(page)}\n{transcript}" if transcript else format_notes(page)

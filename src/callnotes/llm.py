@@ -18,6 +18,10 @@ class ReplyTooLong(CallNotesError):
     """The reply was cut off by its length limit. Asking for less can help."""
 
 
+class ModelBusy(CallNotesError):
+    """The provider cannot answer at the moment. Asking again later can help."""
+
+
 def ask(
     settings: Settings,
     instructions: str,
@@ -96,7 +100,9 @@ def _post(settings: Settings, path: str, payload: dict[str, Any], timeout: float
         timeout=(CONNECT_SECONDS, timeout),
     )
     if not response.ok:
-        raise CallNotesError(
+        is_busy = response.status_code == 429 or response.status_code >= 500
+        problem = ModelBusy if is_busy else CallNotesError
+        raise problem(
             f"The summary provider said ({response.status_code}): {response.text[:300]}"
         )
     return response.json()

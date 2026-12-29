@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from callnotes import llm, update
 from callnotes.config import Settings, load_settings
@@ -297,3 +298,21 @@ def test_a_model_that_never_answers_well_is_an_error(
     monkeypatch.setattr(llm, "ask", lambda *_, **_kw: "Sorry.")
     with pytest.raises(CallNotesError, match="valid JSON"):
         update_all(load_settings(tmp_path, {}), (), LINES, lambda *_: None)
+
+
+def test_a_provider_that_is_busy_for_a_moment_does_not_cost_the_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise the whole call would be transcribed again."""
+    monkeypatch.setattr(update, "RETRY_SECONDS", 0)
+    problems: list[Exception] = [llm.ModelBusy("503"), requests.ConnectionError()]
+
+    def answer(*_: Any, **_kw: Any) -> str:
+        """Fail twice, then answer."""
+        if problems:
+            raise problems.pop()
+        return reply(new=[item(text="Saved")])
+
+    monkeypatch.setattr(llm, "ask", answer)
+    result = update_all(load_settings(tmp_path, {}), (), LINES, lambda *_: None)
+    assert [note.content.text for note in result.notes] == ["Saved"]

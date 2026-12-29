@@ -33,10 +33,7 @@ and no app needs connecting.
 ```
 git clone https://github.com/khatri-rohit/call-notes.git
 cd call-notes
-cp .env.example .env
 ```
-
-**No NVIDIA GPU?** Open `.env` and change `SPEECH_DEVICE=cuda` to `SPEECH_DEVICE=cpu`.
 
 ### 3. Get the models
 
@@ -44,6 +41,13 @@ Start Docker Desktop and Ollama, then run:
 
 ```
 ollama pull qwen3.5:4b
+uv run callnotes-app
+```
+
+The window asks three things: your name, who writes the notes, and how speech is recognised.
+**No NVIDIA GPU?** Choose "Processor" in the last one. Then load the speech model:
+
+```
 uv run callnotes start
 ```
 
@@ -70,7 +74,8 @@ uv run callnotes-app
 ```
 
 The first time, the window asks your name, who writes the notes, and whether speech is ready.
-Anyone who already has a `.env` does not see that. Later, **Settings** is at the top.
+Later, **Settings** is at the top. If you make a `.env` file, as
+[Settings](#settings) explains, its values win and the window cannot change them.
 
 Choose the app and your microphone in the sentence, then press **Start**. Open tasks from every
 call sit on this page. Search finds the sentence, not the names of JSON fields.
@@ -222,7 +227,7 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | `uv run callnotes record --app cliq` | Record only that app and your microphone                                |
 | `uv run callnotes apps`              | List the apps that can be recorded                                      |
 | `uv run callnotes devices`           | List microphones and speakers                                           |
-| `uv run callnotes check-model`       | Test the summary model with a made-up call                              |
+| `uv run callnotes check-model`       | Test the summary model with made-up calls, 3 times. `--runs 5` for more |
 | `uv run callnotes settings`          | Check your settings and show the active values                          |
 | `uv run callnotes status`            | Show whether the speech container runs, and disk use                    |
 | `uv run callnotes start`             | Start the speech container early, which saves time after the call       |
@@ -233,7 +238,8 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 
 ## Settings
 
-Settings live in `.env`, which is not in Git, so your own values stay private. Any line you
+Most settings are in the window. All of them can be set in a file called `.env`, which you make
+with `cp .env.example .env`. It is not in Git, so your own values stay private. Any line you
 leave out uses the default from [.env.example](.env.example). Mistakes are reported before
 a recording starts.
 
@@ -347,6 +353,7 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `codec.py`         | Turns a page into JSON and back                                     |
 | `report.py`        | A page to Markdown, and its opening sentence                        |
 | `store.py`         | Saves, finds and undoes pages. Reads calls from older versions      |
+| `review.py`        | A second look at notes: corrects opposites, shortens the live list  |
 | `samples.py`       | Made-up calls that `check-model` uses                               |
 | `page.py`          | A page to the web page, using `page.html`                           |
 | `clipboard.py`     | Copies text                                                         |

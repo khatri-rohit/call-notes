@@ -4,9 +4,12 @@ Live calls, finished calls and the command line all use this.
 """
 
 import json
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
+
+import requests
 
 from callnotes import llm
 from callnotes.config import Settings
@@ -31,6 +34,9 @@ EARLIER_LINES = 4  # sent again for context
 # Most that goes into one request, so that a local model can read it all and the reply fits.
 PART_CHARS = 18_000
 PART_LINES = 150
+# Of the full pass. A short failure must not cost the transcript that was just made.
+ATTEMPTS = 3
+RETRY_SECONDS = 5.0
 
 # Tested. Change it only together with check-model.
 PROMPT = """You keep notes of a call. "Me" is the reader, "Them" is the other side. You get \
@@ -141,10 +147,20 @@ def update_all(settings: Settings, notes: Notes, lines: Lines, on_part: PartProg
         if len(parts) > 1:
             on_part(number, len(parts))
         earlier = lines[max(0, start - EARLIER_LINES) : start]
-        result = update(settings, notes, earlier, lines[start:end])
+        result = _keep_trying(settings, notes, earlier, lines[start:end])
         # The last title is made with the notes of all parts in view.
         title, notes = result.title or title, result.notes
     return Update(title, notes)
+
+
+def _keep_trying(settings: Settings, notes: Notes, earlier: Lines, new: Lines) -> Update:
+    """Update the notes, also when the provider is away or busy for a moment."""
+    for attempt in range(1, ATTEMPTS):
+        try:
+            return update(settings, notes, earlier, new)
+        except (llm.ModelBusy, requests.ConnectionError):
+            time.sleep(attempt * RETRY_SECONDS)
+    return update(settings, notes, earlier, new)
 
 
 def split_lines(lines: Lines) -> Iterator[tuple[int, int]]:

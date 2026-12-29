@@ -82,6 +82,7 @@ def fake_services(monkeypatch: pytest.MonkeyPatch, lines: list[Utterance]) -> li
     monkeypatch.setattr(pipeline, "prepare_services", lambda *_: None)
     monkeypatch.setattr(pipeline, "transcribe_call", lambda *_: lines)
     monkeypatch.setattr(pipeline, "update_all", answer)
+    monkeypatch.setattr(pipeline, "check_notes", lambda _settings, notes, _lines: notes)
     return given
 
 
@@ -280,3 +281,28 @@ def test_undo_never_goes_back_to_the_empty_page_of_a_call(
     store.save(Page(PageId(NAME), call=info))
     assert pipeline.write_notes(settings, call, lambda _: None)
     assert not store.can_undo(PageId(NAME))
+
+
+def test_summary_of_the_pass_names_what_is_gone() -> None:
+    """A list that went from 39 to 13 notes once said only "corrected 12"."""
+    live = tuple(Note(NoteId(f"i{n}"), Point(f"{n}")) for n in range(4))
+    after = (live[0], Note(NoteId("i1"), Point("new words")), Note(NoteId("i9"), Point("x")))
+    assert pass_summary(live, after) == (
+        "The full recording added 1 note, corrected 1 and joined or left out 2."
+    )
+    assert pass_summary(live, live[:3]) == "The full recording joined or left out 1."
+
+
+def test_the_pass_survives_a_failed_second_look(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The notes are there already, so they are kept as they are."""
+    fake_services(monkeypatch, LINES)
+
+    def fail(*_: Any) -> Notes:
+        """The model is gone."""
+        raise CallNotesError("offline")
+
+    monkeypatch.setattr(pipeline, "check_notes", fail)
+    page = pipeline.write_notes(settings, call, lambda _: None)
+    assert page and page.notes

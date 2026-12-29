@@ -10,6 +10,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
@@ -32,6 +33,7 @@ from callnotes.models import (
     Utterance,
     call_status,
 )
+from callnotes.review import tidy_notes
 from callnotes.storage import Call, call_info
 from callnotes.store import Store
 from callnotes.transcription import SUBTITLE_PHRASES, transcribe_piece
@@ -62,6 +64,7 @@ NOTES_AFTER_LINES = 3
 NOTES_AFTER_QUIET = 2.0  # seconds without a new line
 NOTES_AFTER_SECONDS = 10.0
 LIVE_REPLY_SECONDS = 120.0
+TIDY_AFTER_NOTES = 8  # new ones since the list was tidied
 
 
 @dataclass(frozen=True)
@@ -425,6 +428,7 @@ class Live:
         """Turn lines into notes until the call ends. After a delay, all waiting lines go
         into one request."""
         earlier: list[Utterance] = []
+        tidied = 0  # how many notes there were then
         while not self._ended.wait(POLL_SECONDS):
             if not self._settings.uses_notes:
                 with self._lock:
@@ -449,10 +453,19 @@ class Live:
                 self._save_notes(sent, notes, new)
                 earlier = [*earlier, *new][-EARLIER_LINES:]
                 self._notes_ok = True
+                if len(self._page.notes) - tidied >= TIDY_AFTER_NOTES:
+                    self._tidy()
+                    tidied = len(self._page.notes)
             except Exception:
                 self._notes_ok = False
                 self._report(Trouble("Notes are delayed. The recording and lines go on."))
                 self._ended.wait(RETRY_SECONDS)
+
+    def _tidy(self) -> None:
+        """Shorten a list that has grown. If that fails, the notes are only longer."""
+        sent = self._page.notes
+        with suppress(CallNotesError, requests.RequestException):
+            self._save_notes(sent, tidy_notes(self._settings, sent, LIVE_REPLY_SECONDS), [])
 
     def _save_notes(self, sent: Notes, notes: Notes, used: list[Utterance]) -> None:
         """Save the notes first, then show them."""

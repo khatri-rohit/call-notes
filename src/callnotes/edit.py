@@ -85,15 +85,18 @@ def take_model_notes(now: Notes, sent: Notes, made: Notes) -> Notes:
     """Join what the model made of the sent notes with the page as it is now.
 
     A sent note keeps its id, and what the user did to it meanwhile wins. A new note whose id
-    the user's own new note took meanwhile gets a free one, so neither is lost.
+    the user's own new note took meanwhile gets a free one, so neither is lost. A sent note
+    that the user removed meanwhile stays removed.
     """
     mine = {note.id: note for note in now if note.is_mine}
     known = {note.id for note in sent}
+    there = {note.id for note in now}
     taken = [note.id for note in (*now, *made)]
     kept: list[Note] = []
     for note in made:
         if note.id in known:
-            kept.append(mine.pop(note.id, note))
+            if note.id in there:
+                kept.append(mine.pop(note.id, note))
         elif note.id in mine:
             new_id = next_note_id(taken)
             taken.append(new_id)

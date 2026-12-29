@@ -124,9 +124,106 @@ _FINISHED = [
 ]
 
 
+# People guess, interrupt and correct each other. The first answer is often wrong.
+_CROSSED = [
+    (_THEM, "okay so i was testing the import page, the one for customer files"),
+    (_ME, "yeah what did you see there"),
+    (_THEM, "so when you upload a file with extra columns like the ones we do not know"),
+    (_ME, "it saves them to the notes column i think, that is what it does"),
+    (
+        _THEM,
+        "no no it is only keeping known columns right like name and email uh the other columns are deleted i guess completely deleted",
+    ),
+    (_ME, "hmm"),
+    (_ME, "yeah"),
+    (
+        _THEM,
+        "i do not know what i was thinking before but i checked it again and they are gone",
+    ),
+    (_ME, "okay so they are lost, that is not good"),
+    (_THEM, "and the second thing, the size limit, i said ten megabytes last week"),
+    (_ME, "ten, right"),
+    (_THEM, "it is not ten, it is twenty five, ten was the old server"),
+    (_ME, "oh okay twenty five then"),
+    (_THEM, "and does the export include archived customers"),
+    (_ME, "it should include them"),
+    (_THEM, "it should but it does not, i tried it, archived ones are missing in the export"),
+    (_ME, "okay that is a bug then, can you fix that one"),
+    (_THEM, "yes i will fix the export this week"),
+    (_ME, "and the retry button, did we say we keep it"),
+    (_THEM, "we said we remove it, no? because the import retries by itself now"),
+    (_ME, "right right, we remove the retry button, agreed"),
+    (_THEM, "okay"),
+    (_ME, "i will not touch the login page by the way, that stays as it is until march"),
+    (_THEM, "fine, login stays"),
+    (_THEM, "okay bye"),
+    (_ME, "bye"),
+]
+
+# One side explains for a long time. Only some of it is worth finding again.
+_EXPLAINED = [
+    (_ME, "can you explain what changed in the billing job"),
+    (_THEM, "so let me explain how the billing job works now"),
+    (_THEM, "it runs every night at two"),
+    (_THEM, "first it reads all open orders from the orders table"),
+    (_THEM, "then it groups them by customer"),
+    (_THEM, "because before it made one invoice for each order and customers complained"),
+    (_THEM, "so now it is one invoice per customer per day"),
+    (_THEM, "the grouping code is in its own file now"),
+    (_THEM, "it was inside the job before and nobody could test it"),
+    (_THEM, "we also added a lock so two jobs never run at the same time"),
+    (_THEM, "before that a slow night could start a second one"),
+    (_THEM, "and then customers got two invoices"),
+    (_THEM, "that happened twice in november"),
+    (_THEM, "the lock is a row in the database"),
+    (_THEM, "it is released when the job ends or after three hours"),
+    (_THEM, "then the invoice is made as a pdf"),
+    (_THEM, "the pdf part did not change"),
+    (_THEM, "after that it is sent by email"),
+    (_THEM, "if the email fails it is tried three times"),
+    (_THEM, "after three times it goes to a list that support can see"),
+    (_THEM, "support did not have that list before"),
+    (_THEM, "the log now has the customer number on every line"),
+    (_THEM, "so you can search for one customer"),
+    (_THEM, "there are fourteen new tests"),
+    (_THEM, "they cover the grouping and the lock and the retries"),
+    (_THEM, "the email sending itself is not tested"),
+    (_THEM, "that is the main thing that is still open"),
+    (_THEM, "also the job is faster, about four minutes instead of eleven"),
+    (_THEM, "mostly because it reads the orders once"),
+    (_THEM, "the settings did not change so nothing to do for operations"),
+    (_THEM, "there is a page in the wiki that explains all of this"),
+    (_ME, "great, thanks. can you test the email sending as well"),
+    (_THEM, "yes, i will add a test for the email sending by thursday"),
+    (_ME, "perfect"),
+]
+
+# Hindi and English in one sentence. What is asked about is not what is agreed.
+_MIXED = [
+    (_ME, "haan toh report wala page dekha kya"),
+    (_THEM, "dekha, usme date filter kaam nahi kar raha"),
+    (_ME, "achha, sirf date wala ya dono filter"),
+    (_THEM, "sirf date wala, city wala theek hai"),
+    (_ME, "theek hai, date filter main fix kar dunga kal tak"),
+    (_THEM, "aur export button ko hatana hai kya"),
+    (_ME, "nahi nahi hatana nahi hai, usko upar shift karna hai, table ke upar"),
+    (_THEM, "okay toh main shift kar deta hoon"),
+    (_ME, "haan tum kar do"),
+    (_THEM, "aur client demo friday ko tha na"),
+    (_ME, "friday nahi, monday ko ho gaya hai ab, unhone change kiya"),
+    (_THEM, "okay monday final"),
+    (_ME, "haan monday final. aur password reset ka kya hua"),
+    (_THEM, "woh abhi pata nahi, server team se poochna padega"),
+    (_ME, "theek hai pooch lena"),
+    (_THEM, "haan main pooch lunga"),
+    (_ME, "chalo bye"),
+]
+
+
 def _call(said: list[tuple[Speaker, str]]) -> Lines:
     """Give each line a time."""
     return [Utterance(number * 6, who, text) for number, (who, text) in enumerate(said)]
 
 
 LAUNCH, DETAILS, FINISHED = map(_call, (_LAUNCH, _DETAILS, _FINISHED))
+CROSSED, EXPLAINED, MIXED = map(_call, (_CROSSED, _EXPLAINED, _MIXED))

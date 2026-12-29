@@ -3,15 +3,19 @@ command line and a window can both use it."""
 
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import assert_never
+
+import requests
 
 from callnotes import report, services, storage
 from callnotes.codec import OLD_SUMMARY
 from callnotes.config import Settings
 from callnotes.edit import next_note_id
 from callnotes.models import (
+    CallNotesError,
     Lines,
     Note,
     Notes,
@@ -22,6 +26,7 @@ from callnotes.models import (
     requote,
 )
 from callnotes.page import build_page
+from callnotes.review import check_notes
 from callnotes.storage import Call, call_info
 from callnotes.store import Store
 from callnotes.transcription import transcribe_call
@@ -135,6 +140,9 @@ def write_notes(
             lines,
             lambda number, total: on_event(SummarizingPart(number, total)),
         )
+        # Without this second look the notes are as good as they were before there was one.
+        with suppress(CallNotesError, requests.RequestException):
+            result = replace(result, notes=check_notes(settings, result.notes, lines))
     else:
         result = Update(before.title, tuple(note for note in before.notes if note.is_mine))
 

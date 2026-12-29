@@ -316,3 +316,35 @@ def test_only_one_call_is_recorded_at_a_time(settings: Settings) -> None:
             pass
     with recording_lock(settings):
         pass
+
+
+def test_a_list_that_grows_is_tidied(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If that fails, nothing is lost and the notes do not count as delayed."""
+    monkeypatch.setattr(live, "TIDY_AFTER_NOTES", 2)
+    monkeypatch.setattr(live, "transcribe_piece", lambda *_: [])
+    tidied: list[int] = []
+
+    def answer(_: Any, notes: Notes, _earlier: Any, new: list[Utterance], **_kw: Any) -> Update:
+        """Make one note of each line."""
+        added = (Note(NoteId(f"i{line.start}"), Point(line.text)) for line in new)
+        return Update("", (*notes, *added))
+
+    def tidy(_: Any, notes: Notes, _timeout: float) -> Notes:
+        """Fail at first, then keep only the first note."""
+        tidied.append(len(notes))
+        if len(tidied) == 1:
+            raise CallNotesError("offline")
+        return notes[:1]
+
+    monkeypatch.setattr(live, "update", answer)
+    monkeypatch.setattr(live, "tidy_notes", tidy)
+    events: list[live.Event] = []
+    with Live(settings, quiet_call(settings), "", lambda: 1.0, events.append) as follow:
+        follow._add_lines([Utterance(n, Speaker.ME, f"line {n}") for n in range(2)])
+        wait_for(lambda: tidied == [2])
+        follow._add_lines([Utterance(n, Speaker.ME, f"line {n}") for n in range(2, 4)])
+        wait_for(lambda: len(follow._page.notes) == 1)
+    assert tidied == [2, 4]
+    assert all(e.status.notes is Flow.WORKING for e in events if isinstance(e, live.Status))

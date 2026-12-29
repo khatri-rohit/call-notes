@@ -92,11 +92,16 @@ def pass_summary(before: Notes, after: Notes) -> str:
     known = {note.id: note.content for note in before}
     added = sum(1 for note in after if note.id not in known)
     corrected = sum(1 for note in after if note.id in known and known[note.id] != note.content)
+    left_out = len(known.keys() - {note.id for note in after})
     parts = []
     if added:
         parts.append(f"added {added} note" + ("s" if added != 1 else ""))
     if corrected:
         parts.append(f"corrected {corrected}")
+    if left_out:
+        parts.append(f"joined or left out {left_out}")
+    if len(parts) > 2:
+        parts = [f"{parts[0]}, {parts[1]}", parts[2]]
     return f"The full recording {' and '.join(parts)}." if parts else ""
 
 

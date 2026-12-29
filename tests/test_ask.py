@@ -1,6 +1,7 @@
 """Tests for requests and for changes by hand, with fixed replies instead of a model."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -208,3 +209,20 @@ def test_blocks_as_text() -> None:
     assert block_text(FLOW) == "## Signup\n- Visit -> Confirmed?\n- Confirmed? -> Log in (Yes)"
     assert "| Free | $0 |" in block_text(TABLE)
     assert "- June: 2" in block_text(CHART)
+
+
+def test_a_note_removed_while_the_model_thinks_stays_removed() -> None:
+    """The model still answers with it, because it was sent."""
+    sent = (Note(NoteId("i1"), Point("one")), Note(NoteId("i2"), Point("two")))
+    assert edit.take_model_notes(sent[1:], sent, sent) == sent[1:]
+
+
+def test_long_call_fits_into_a_local_model(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ollama would cut off the start of the call without an error."""
+    long = [Utterance(i, Speaker.ME, "word " * 100) for i in range(60)]
+    sent = replies(monkeypatch, *[{"type": "text", "text": "x"}] * 2)
+    ask.ask(settings, PAGE, long, "sum up")
+    ask.ask(replace(settings, summary_model="big-cloud"), PAGE, long, "sum up")
+    assert len(sent[0]) < 5_000 < 30_000 < len(sent[1])
