@@ -1,6 +1,7 @@
 """Tests for making notes, with fixed replies instead of a model. All speech is made up."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from callnotes.config import Settings, load_settings
 from callnotes.models import (
     CallNotesError,
     Decision,
+    Mode,
     Note,
     NoteId,
     Notes,
@@ -316,3 +318,16 @@ def test_a_provider_that_is_busy_for_a_moment_does_not_cost_the_pass(
     monkeypatch.setattr(llm, "ask", answer)
     result = update_all(load_settings(tmp_path, {}), (), LINES, lambda *_: None)
     assert [note.content.text for note in result.notes] == ["Saved"]
+
+
+def test_lesson_has_no_decisions_or_tasks_of_others(tmp_path: Path) -> None:
+    """A model can still send them. Their text is kept, in the kinds that a lesson has."""
+    new = [
+        item(kind="decision", text="Index: a sorted copy"),
+        item(kind="task", text="Read the chapter", owner="Teacher"),
+    ]
+    idea, task = apply_reply((), LINES, reply(new=new), Mode.PERSONAL).notes
+    assert idea.content == Point("Index: a sorted copy")
+    assert task.content == Task("Read the chapter", ME)
+    learning = replace(load_settings(tmp_path, {}), mode=Mode.PERSONAL)
+    assert "study notes" in build_prompt(learning)

@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from callnotes.models import (
     CallInfo,
     CallNotesError,
     Decision,
+    Mode,
     Note,
     NoteId,
     Page,
@@ -248,3 +250,14 @@ def test_delete_uses_the_recycle_bin(store: Store, monkeypatch: pytest.MonkeyPat
         with pytest.raises(CallNotesError):
             store.delete(PageId(wrong))
     assert len(deleted) == 1
+
+
+def test_saved_page_does_not_say_its_mode(tmp_path: Path) -> None:
+    """The folder decides it, so a page and its place can never disagree."""
+    settings = load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)})
+    personal = Store(replace(settings, mode=Mode.PERSONAL))
+    saved = personal.save(Page(PageId("idea"), "An idea"))
+    assert saved.mode is Mode.PERSONAL and personal.load(saved.id) == saved
+    path = tmp_path / "personal" / "pages" / "idea" / "page.json"
+    assert "mode" not in json.loads(path.read_text(encoding="utf-8"))
+    assert Store(settings).list() == []

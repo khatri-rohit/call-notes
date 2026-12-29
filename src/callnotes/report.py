@@ -10,6 +10,7 @@ from callnotes.models import (
     Decision,
     DiagramBlock,
     Lines,
+    Mode,
     Note,
     Notes,
     Page,
@@ -51,18 +52,24 @@ def when(page: Page) -> str:
         return ""
     started = page.call.started
     app = f" in {page.call.app}" if page.call.app else ""
-    return f"Call on {started:%A}, {started.day} {started:%B %Y} at {started:%H:%M}{app}"
+    kind = "Call" if page.mode is Mode.WORK else "Lesson"
+    return f"{kind} on {started:%A}, {started.day} {started:%B %Y} at {started:%H:%M}{app}"
 
 
-def headings(them: str) -> list[str]:
-    """List the headings of a page, in their order."""
+def headings(mode: Mode, them: str) -> list[str]:
+    """List the headings of a page, in their order. The window puts the first two, which are
+    about what to do, on the left."""
+    if mode is Mode.PERSONAL:
+        return ["To learn", "Still unclear", "Key ideas"]
     other = them.lower() if them == Speaker.THEM else them
     return ["For me", f"For {other}", "Decided", "Still open", "Good to know"]
 
 
-def heading_of(content: Content, them: str) -> str:
+def heading_of(content: Content, mode: Mode, them: str) -> str:
     """Say under which heading a note belongs. An answered question has none on the page."""
-    mine, theirs, decided, still_open, point = headings(them)
+    if mode is Mode.PERSONAL:
+        return _learning_heading(content)
+    mine, theirs, decided, still_open, point = headings(mode, them)
     match content:
         case Task(owner=owner):
             return mine if owner is Speaker.ME else theirs
@@ -76,12 +83,26 @@ def heading_of(content: Content, them: str) -> str:
             assert_never(content)
 
 
+def _learning_heading(content: Content) -> str:
+    """Say under which heading a note about something learned belongs."""
+    to_learn, unclear, idea = headings(Mode.PERSONAL, "")
+    match content:
+        case Task():
+            return to_learn
+        case Question(is_answered=is_answered):
+            return "Answered" if is_answered else unclear
+        case Point() | Decision():
+            return idea
+        case _:
+            assert_never(content)
+
+
 def grouped_notes(page: Page) -> list[tuple[str, list[Note]]]:
     """Sort the notes under their headings, your own tasks first. Empty groups and
     answered questions are left out."""
-    groups: dict[str, list[Note]] = {name: [] for name in headings(page.them)}
+    groups: dict[str, list[Note]] = {name: [] for name in headings(page.mode, page.them)}
     for note in page.notes:
-        name = heading_of(note.content, page.them)
+        name = heading_of(note.content, page.mode, page.them)
         if name in groups:
             groups[name].append(note)
     return [(name, notes) for name, notes in groups.items() if notes]
@@ -105,15 +126,15 @@ def pass_summary(before: Notes, after: Notes) -> str:
     return f"The full recording {' and '.join(parts)}." if parts else ""
 
 
-def format_changes(before: Notes, after: Notes, them: str) -> list[str]:
-    """Write one line for each note that is new or different."""
+def format_changes(before: Notes, page: Page) -> list[str]:
+    """Write one line for each note of the page that is new or different."""
     known = {note.id: note.content for note in before}
     lines = []
-    for note in after:
+    for note in page.notes:
         content = note.content
         if known.get(note.id) == content:
             continue
-        line = f"{heading_of(content, them)}: {_format_note(note)}"
+        line = f"{heading_of(content, page.mode, page.them)}: {_format_note(note)}"
         if isinstance(content, Task) and content.earlier_deadline:
             line += f", was {content.earlier_deadline}"
         lines.append(line)
@@ -128,6 +149,8 @@ def opening(page: Page) -> list[tuple[str, bool]]:
     contents = [note.content for note in page.notes]
     if not contents:
         return []
+    if page.mode is Mode.PERSONAL:
+        return _learning_opening(contents)
     pieces: list[tuple[str, bool]] = []
     decision = next((c for c in contents if isinstance(c, Decision)), None)
     if decision:
@@ -148,6 +171,25 @@ def opening(page: Page) -> list[tuple[str, bool]]:
     if count:
         questions = "1 question is" if count == 1 else f"{count} questions are"
         pieces.append((f" {questions} still open.", False))
+    return pieces
+
+
+def _learning_opening(contents: list[Content]) -> list[tuple[str, bool]]:
+    """Say what was learned and what comes next. A page that only holds a topic to learn says
+    that already."""
+    ideas = sum(isinstance(c, Point | Decision) for c in contents)
+    unclear = sum(isinstance(c, Question) and not c.is_answered for c in contents)
+    if not ideas and not unclear:
+        return []
+    pieces: list[tuple[str, bool]] = []
+    if ideas:
+        pieces.append(("1 key idea. " if ideas == 1 else f"{ideas} key ideas. ", False))
+    task = next((c for c in contents if isinstance(c, Task) and not c.done), None)
+    if task:
+        pieces += [("Next: ", False), (_lower_first(task.text.rstrip(".")), True), (".", False)]
+    if unclear:
+        things = "1 thing is" if unclear == 1 else f"{unclear} things are"
+        pieces.append((f" {things} still unclear.", False))
     return pieces
 
 

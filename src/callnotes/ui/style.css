@@ -868,3 +868,22 @@ th.new {
     display: block;
     min-height: 1.4em;
 }
+.owed .topic {
+    text-align: left;
+    font-weight: inherit;
+}
+.owed .topic:hover .tx {
+    background: var(--hi);
+    color: #111;
+}
+.owed .find {
+    margin-top: 12px;
+}
+header button {
+    white-space: nowrap;
+}
+@media (max-width: 520px) {
+    header b:not(:only-child) {
+        display: none;
+    }
+}

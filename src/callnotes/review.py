@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from callnotes import llm
 from callnotes.config import Settings
-from callnotes.models import Decision, Lines, Note, NoteId, Notes, Point, Question
+from callnotes.models import Decision, Lines, Mode, Note, NoteId, Notes, Point, Question
 from callnotes.replies import items, quote_of, read_lists, same_words, text_of
 
 NOTES_AT_ONCE = 10  # with more, the model skims
@@ -148,6 +148,8 @@ def _opposites(
 ) -> dict[NoteId, Note]:
     """Return the notes that contradict the lines, corrected and with the words for it."""
     prompt = f"{CHECK}\n- Write text in {settings.summary_language}. Never translate a quote."
+    if settings.mode is Mode.PERSONAL:
+        prompt += "\n- These are study notes, so text may have up to 25 words."
     corrected = {}
     for start in range(0, len(notes), at_once):
         part = {note.id: note for note in notes[start : start + at_once]}

@@ -26,6 +26,7 @@ from callnotes.models import (
     CallNotesError,
     CallStatus,
     Flow,
+    Mode,
     Notes,
     Page,
     PageId,
@@ -451,7 +452,9 @@ class Live:
                 self._save_notes(sent, notes, new)
                 earlier = [*earlier, *new][-EARLIER_LINES:]
                 self._notes_ok = True
-                if len(self._page.notes) - tidied >= TIDY_AFTER_NOTES:
+                # Tidying drops explanations, which are what a lesson is about.
+                can_tidy = self._settings.mode is Mode.WORK
+                if can_tidy and len(self._page.notes) - tidied >= TIDY_AFTER_NOTES:
                     self._tidy()
                     tidied = len(self._page.notes)
             except Exception:

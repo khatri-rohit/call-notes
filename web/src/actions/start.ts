@@ -1,6 +1,6 @@
-import type { ListedTask, StartPage } from "../contract";
+import type { ListedTask, Mode, StartPage } from "../contract";
 import { ask } from "../python";
-import { current, update, updateCall } from "../state";
+import { current, INITIAL, update, updateCall } from "../state";
 import { showPage } from "./page";
 
 export type Part = "app" | "speaker" | "microphone";
@@ -41,6 +41,28 @@ function withChoice(start: StartPage, part: Part, name: string): StartPage {
   if (part === "app") return { ...start, app: name };
   const used = name || start[`default_${part}`];
   return { ...start, [part]: used, [`follows_${part}`]: !name };
+}
+
+export async function loadMode() {
+  const answer = await ask("current_mode");
+  if (answer) update({ mode: answer.mode });
+}
+
+/** Show the other mode. Nothing of the one before stays on the screen meanwhile. */
+export async function switchMode(mode: Mode) {
+  if (mode === current().mode) return;
+  const answer = await ask("switch_mode", mode);
+  if (!answer) return;
+  const { search, pages, hits, tasks } = INITIAL;
+  update({ mode: answer.mode, search, pages, hits, tasks });
+  await openStart();
+}
+
+/** Put a topic on the list of what to learn. Returns whether that worked. */
+export async function addTopic(topic: string) {
+  if (!(await ask("add_topic", topic))) return false;
+  await Promise.all([loadTasks(), loadPages()]);
+  return true;
 }
 
 let searchTimer: ReturnType<typeof setTimeout>;

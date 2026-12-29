@@ -14,6 +14,7 @@ from callnotes.models import (
     Change,
     Content,
     Flow,
+    Mode,
     NoteId,
     PageId,
     Quote,
@@ -43,6 +44,7 @@ class NotesPage:
 
     state: ClassVar[str] = "page"
     id: PageId
+    mode: Mode
     heading: str
     title: str
     when: str
@@ -84,6 +86,13 @@ AnyPage = NotesPage | OtherPage
 @dataclass(frozen=True)
 class Done:
     """It worked, and there is nothing more to say."""
+
+
+@dataclass(frozen=True)
+class ModeAnswer:
+    """The mode that the window shows."""
+
+    mode: Mode
 
 
 @dataclass(frozen=True)
@@ -334,7 +343,8 @@ class ProgressEvent:
 
 @dataclass(frozen=True)
 class ImprovedEvent:
-    """The full pass of a call ended. The page is None if it was deleted meanwhile."""
+    """The full pass of a call ended. The page is None if it was deleted meanwhile, or
+    is in the other mode."""
 
     type: ClassVar[str] = "improved"
     id: PageId

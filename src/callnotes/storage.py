@@ -92,12 +92,12 @@ class Call:
 
 def new_call(settings: Settings) -> Call:
     """Name a call after the current time. The recorder creates the folder."""
-    return Call(settings.data_dir / CALLS / datetime.now().strftime(NAME_FORMAT))
+    return Call(settings.mode_dir / CALLS / datetime.now().strftime(NAME_FORMAT))
 
 
 def find_call(settings: Settings, name: str | None) -> Call:
     """Find a recorded call by name, or the latest one. Names sort by date."""
-    calls = settings.data_dir / CALLS
+    calls = settings.mode_dir / CALLS
     folders = [calls / name] if name else sorted(calls.glob("*"), reverse=True)
     for call in map(Call, folders):
         if call.audio(Speaker.ME).exists():

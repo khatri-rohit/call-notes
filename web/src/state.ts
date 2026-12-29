@@ -4,6 +4,7 @@ import type {
   BlockId,
   Hit,
   ListedPage,
+  Mode,
   NoteId,
   NotesPage,
   OpenTasks,
@@ -37,7 +38,8 @@ export type OpenPage = {
   reached: NoteId | null;
   /** Notes that just changed, which are marked for a moment. */
   fresh: ReadonlySet<NoteId>;
-  isAddingNote: boolean;
+  /** What is typed as new now, if anything. */
+  adding: "note" | "task" | null;
   selection: Selection | null;
   /** The block that a request changed or made. `old` is null for a new one. */
   changed: { id: BlockId; old: Block | null } | null;
@@ -74,6 +76,8 @@ export type Call = {
 };
 
 export type State = {
+  /** Which pages are shown. Python remembers it. */
+  mode: Mode;
   /** Null until Python has answered for the first time. */
   view: View | null;
   /** Null if Windows did not say what can be recorded. */
@@ -88,6 +92,7 @@ export type State = {
 };
 
 export const INITIAL: State = {
+  mode: "work",
   view: null,
   start: null,
   isStarting: false,

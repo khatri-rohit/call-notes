@@ -14,6 +14,7 @@ from callnotes.models import (
     DiagramBlock,
     Edge,
     Lines,
+    Mode,
     Node,
     NodeKind,
     Note,
@@ -30,7 +31,7 @@ from callnotes.models import (
     TextBlock,
 )
 from callnotes.review import check_notes, tidy_notes
-from callnotes.samples import CROSSED, DETAILS, EXPLAINED, FINISHED, LAUNCH, MIXED
+from callnotes.samples import CROSSED, DETAILS, EXPLAINED, FINISHED, LAUNCH, LESSON, MIXED
 from callnotes.update import EARLIER_LINES, update
 
 LINES = LAUNCH
@@ -43,6 +44,8 @@ SIGNUP = (
 )
 REVENUE = "draw a chart of our revenue this year"
 PLANS = "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
+EXPLAIN = "Explain recursion to me simply, and what the call stack has to do with it"
+STUDY_PLAN = "Make a study plan to learn SQL basics in one week"
 FOLLOW_UP = "Write the follow-up message"
 
 # How many lines the model gets at a time.
@@ -72,6 +75,7 @@ def _check_once(settings: Settings) -> dict[str, dict[str, bool]]:
     """Ask for notes in each way the app does. Returns, for each way, the questions and
     whether they passed. The notes are in English, because judge() looks for English words."""
     settings = replace(settings, summary_language="English")
+    learning = replace(settings, mode=Mode.PERSONAL)
     results = {name: judge(_take_notes(settings, step)) for name, step in STEPS.items()}
     details = update(settings, (), [], DETAILS).notes
     finished = update(settings, (), [], FINISHED).notes
@@ -83,6 +87,9 @@ def _check_once(settings: Settings) -> dict[str, dict[str, bool]]:
         "A long explanation": judge_explained(settings, _take_notes(settings, 2, EXPLAINED)),
         "Notes that say the opposite": judge_second_look(settings),
         "Requests": check_requests(settings),
+        "A lesson, 3 lines at a time": judge_lesson(_take_notes(learning, 3, LESSON)),
+        "A whole lesson at once": judge_lesson(_take_notes(learning, len(LESSON), LESSON)),
+        "Requests while learning": check_learning_requests(learning),
     }
 
 
@@ -172,6 +179,29 @@ def judge_second_look(settings: Settings) -> dict[str, bool]:
     }
 
 
+def judge_lesson(notes: Notes) -> dict[str, bool]:
+    """Check that ideas, things to learn and what stayed unclear are told apart."""
+    texts = " ".join(note.content.text for note in notes).lower()
+    ideas = [note.content.text.lower() for note in notes if isinstance(note.content, Point)]
+    return {
+        "What an index is, is a key idea": _mentions(notes, "index", "sorted", kind=Point),
+        "The common mistake is there": any(
+            "index" in idea and any(word in idea for word in ("slow", "every", "only"))
+            for idea in ideas
+        ),
+        "The chapter is something to learn": _mentions(notes, "chapter", kind=Task),
+        "Practising is something to learn": _mentions(notes, "explain", kind=Task),
+        "What was not explained is unclear": any(
+            isinstance(note.content, Question)
+            and not note.content.is_answered
+            and "order" in note.content.text.lower()
+            for note in notes
+        ),
+        "The advertisement is not there": "sponsor" not in texts and "notebook" not in texts,
+        "Every idea has its exact words": bool(notes) and all(note.quotes for note in notes),
+    }
+
+
 def _mentions(notes: Notes, *words: str, kind: type[object] = object) -> bool:
     """Whether one note of this kind contains all these words."""
     return any(
@@ -208,6 +238,28 @@ def check_requests(settings: Settings) -> dict[str, bool]:
         ),
         "A message is a text with what was agreed": (
             isinstance(message, TextBlock) and message.is_message and "27" in message.text
+        ),
+    }
+
+
+def check_learning_requests(settings: Settings) -> dict[str, bool]:
+    """Ask for things that go beyond the page, which only Personal mode may answer."""
+    empty = Page(PageId("check"), mode=settings.mode)
+    explained = create_block(settings, empty, [], EXPLAIN)
+    plan = create_block(settings, empty, [], STUDY_PLAN)
+    return {
+        "An explanation is more than the request": (
+            isinstance(explained, TextBlock)
+            and not explained.is_message
+            and "stack" in explained.text.lower()
+            and len(explained.text) > 2 * len(EXPLAIN)
+        ),
+        "A study plan has several steps": (
+            len(plan.rows) > 1
+            if isinstance(plan, TableBlock)
+            else len(plan.nodes) > 2
+            if isinstance(plan, DiagramBlock)
+            else isinstance(plan, TextBlock) and len(plan.text) > 2 * len(STUDY_PLAN)
         ),
     }
 

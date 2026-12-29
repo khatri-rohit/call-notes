@@ -9,12 +9,13 @@ import threading
 from collections.abc import Callable
 from contextlib import suppress
 from ctypes import wintypes
+from dataclasses import replace
 from typing import Any
 
 import comtypes
 import webview
 
-from callnotes import apps, log
+from callnotes import apps, choices, log
 from callnotes.config import load_settings
 from callnotes.contract import ProblemEvent, to_data
 from callnotes.models import CallNotesError
@@ -204,6 +205,7 @@ class Desktop:
         """Offer to take notes when a call begins in the chosen app."""
         watcher = CallWatcher()
         was_recording = False
+        offered_mode = self._api.mode
         with apps.windows_audio():
             while not self._is_quitting.wait(LOOK_SECONDS):
                 try:
@@ -219,8 +221,10 @@ class Desktop:
                 was_recording = is_recording
                 if name:
                     self._log.info("Offered to take notes")
-                    self._offer.show(name)
-                elif is_recording or not offered:
+                    offered_mode = self._api.mode
+                    self._offer.show(name, offered_mode)
+                # What it says about the mode must stay true.
+                elif is_recording or not offered or self._api.mode is not offered_mode:
                     self._offer.close()
 
     def _accept_offer(self, app: str) -> None:
@@ -272,6 +276,8 @@ def open_app() -> None:
     events = Events()
     logger = log.start(settings.data_dir / LOGS)
     logger.info("Started, data in %s", settings.data_dir)
+    if os.environ.get("CALLNOTES_WINDOW") != "old":  # that one only knows Work
+        settings = replace(settings, mode=choices.load_mode(settings))
     Desktop(Api(settings, events.send), events, logger).run()
     logger.info("Closed")
 

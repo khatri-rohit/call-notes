@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { showCall } from "./actions/call";
 import { releaseSpeak } from "./actions/line";
-import { openStart } from "./actions/start";
+import { loadMode, openStart } from "./actions/start";
 import { CallLine } from "./components/CallLine";
 import { Header } from "./components/Header";
 import { RequestLine } from "./components/RequestLine";
@@ -16,6 +16,7 @@ import { StartView } from "./views/StartView";
 
 /** Show the running call, the first start, or the start page. */
 async function begin() {
+  await loadMode();
   const answer = await ask("call_state");
   if (answer?.call) return showCall(answer);
   const settings = await ask("settings_page");

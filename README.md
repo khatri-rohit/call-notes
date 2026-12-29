@@ -110,6 +110,21 @@ there is a `.env`, it gives the values that you did not change in the window.
 
 To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.exe` in this folder.
 
+### Personal mode, for learning
+
+**Work | Personal** at the top of the start page switches between two separate places. Notes, search, tasks
+and the chosen app of one never show in the other. You cannot switch while recording.
+
+- **To learn** is your list of topics. Type one and press **Enter**: it gets a page of its own for notes,
+  tables and diagrams. Tick it when you have learned it.
+- **Start** records a lesson, a video or a talk. Its notes are key ideas, things to learn next, and what is
+  still unclear.
+- Ask for an explanation, a study plan or a diagram in the line. Here the model may use what it knows, so
+  check what matters. In Work it only uses your page.
+
+Personal pages are in the `personal` folder of your data folder. The commands below only see Work, so
+`clean` never deletes personal pages.
+
 ## Choose what gets recorded
 
 | In the notes | Comes from                                                         |
@@ -235,7 +250,7 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | `uv run callnotes stop`              | Stop it, to free GPU and memory                                         |
 | `uv run callnotes clean calls`       | Permanently delete all recordings and notes, after asking               |
 | `uv run callnotes clean pages`       | Permanently delete pages without a call, after asking                   |
-| `uv run callnotes clean models`      | Delete the speech model, after asking. `all` deletes everything         |
+| `uv run callnotes clean models`      | Delete the speech model, after asking. `all` also deletes all of Work  |
 
 ## Settings
 
@@ -385,7 +400,7 @@ uv run pytest
 
 ## Uninstall
 
-This permanently deletes your calls as well.
+This permanently deletes your calls and personal pages as well.
 
 1. Run `uv run callnotes clean all`.
 2. Delete the project folder and the `call-notes-data` folder next to it.

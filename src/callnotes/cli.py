@@ -174,6 +174,8 @@ def check_model(args: argparse.Namespace, settings: Settings) -> None:
 def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
     """Show the active settings, with the API key hidden."""
     for field in dataclasses.fields(settings):
+        if field.name == "mode":  # chosen in the window; the command line is always Work
+            continue
         value = getattr(settings, field.name)
         if value == "":
             value = "(blank)"
@@ -298,7 +300,7 @@ def _print_live(event: session.Event) -> None:
         case live.Hearing():
             pass  # the complete line follows, and printed text cannot change
         case live.NewNotes(before, page):
-            for change in report.format_changes(before, page.notes, page.them):
+            for change in report.format_changes(before, page):
                 print(f"        >> {change}")
         case live.Status(status):
             if status.reason:

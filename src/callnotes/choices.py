@@ -1,4 +1,4 @@
-"""Choose the app, the speaker and the microphone, and say why.
+"""Choose the mode, the app, the speaker and the microphone, and say why.
 
 Only the window remembers choices. The command line uses its options, .env and Windows.
 """
@@ -7,14 +7,16 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from callnotes.apps import CALL_APPS, App
 from callnotes.config import Settings
-from callnotes.models import CallNotesError
+from callnotes.models import CallNotesError, Mode
 from callnotes.sources import DeviceNames
 from callnotes.storage import write_atomic
 
-FILE = "choices.json"
+FILE = "choices.json"  # one for each mode
+MODE_FILE = "mode.txt"
 
 
 class Reason(StrEnum):
@@ -48,7 +50,7 @@ class Choice:
 def load(settings: Settings) -> Remembered:
     """Read the last choices. A missing or damaged file means that there are none."""
     try:
-        data = json.loads((settings.data_dir / FILE).read_text(encoding="utf-8"))
+        data = json.loads((settings.mode_dir / FILE).read_text(encoding="utf-8"))
         return Remembered(data["app"], data["speaker"], data["microphone"])
     except (OSError, ValueError, KeyError, TypeError):
         return Remembered()
@@ -56,10 +58,27 @@ def load(settings: Settings) -> Remembered:
 
 def save(settings: Settings, choices: Remembered) -> None:
     """Remember the choices for the next call."""
-    path = settings.data_dir / FILE
+    _write(settings.mode_dir / FILE, json.dumps(asdict(choices), ensure_ascii=False))
+
+
+def load_mode(settings: Settings) -> Mode:
+    """Read the mode that was used last. A missing or damaged file means Work."""
     try:
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
-        write_atomic(path, json.dumps(asdict(choices), ensure_ascii=False))
+        return Mode((settings.data_dir / MODE_FILE).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return Mode.WORK
+
+
+def save_mode(settings: Settings, mode: Mode) -> None:
+    """Remember the mode for the next start."""
+    _write(settings.data_dir / MODE_FILE, mode)
+
+
+def _write(path: Path, text: str) -> None:
+    """Write a small file, and make its folder if it is missing."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, text)
     except OSError as e:
         raise CallNotesError(f"Cannot write {path}: {e.strerror}.") from e
 

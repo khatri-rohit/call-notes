@@ -7,6 +7,7 @@ import { StartSentence } from "./StartSentence";
 
 /** The line at the bottom while a call is recorded. */
 export function CallLine({ call, them }: { call: Call; them: string }) {
+  const { mode } = useAppState();
   return (
     <>
       {call.isPanelOpen && <Panel trouble={call.trouble} />}
@@ -26,7 +27,7 @@ export function CallLine({ call, them }: { call: Call; them: string }) {
           Mark
         </button>
         <button id="end" disabled={call.isEnding} onClick={() => void endCall()}>
-          End call
+          {mode === "personal" ? "End lesson" : "End call"}
         </button>
       </div>
     </>

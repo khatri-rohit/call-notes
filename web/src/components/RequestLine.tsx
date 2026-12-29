@@ -73,7 +73,7 @@ function Request({ open, page }: { open: OpenPage; page: NotesPage }) {
         id="say"
         autoComplete="off"
         aria-label="Ask for something, or write"
-        placeholder={hint(block && (block.title || "this text"), page.is_call)}
+        placeholder={hint(block && (block.title || "this text"), page)}
         value={open.draft}
         onChange={({ currentTarget }) => updatePage(() => ({ draft: currentTarget.value }))}
         onKeyDown={(event) => {
@@ -93,9 +93,10 @@ function Request({ open, page }: { open: OpenPage; page: NotesPage }) {
   );
 }
 
-function hint(chosen: string | null, isCall: boolean) {
+function hint(chosen: string | null, page: NotesPage) {
   if (chosen) return `Change ${chosen.toLowerCase()}`;
-  return isCall
+  if (page.mode === "personal") return "Ask for an explanation, a study plan, a diagram";
+  return page.is_call
     ? "Ask for a message, a diagram, anything"
     : "Write, or ask for a table or a diagram";
 }

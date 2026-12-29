@@ -23,6 +23,38 @@ _LAUNCH = [
     (_ME, "Great, that is everything. Thanks a lot."),
 ]
 
+# A lesson: a guess is corrected, one question is answered and one is not, and the teacher
+# recommends something to read. An advertisement is no knowledge.
+_LESSON = [
+    (_THEM, "Welcome back. Before we begin, this video is sponsored by a notebook shop."),
+    (_THEM, "Today we look at indexes in a database."),
+    (_THEM, "An index is a sorted copy of one column that points to the full rows."),
+    (_ME, "So it is like the index at the end of a book?"),
+    (
+        _THEM,
+        "Exactly. You look up the word and jump to the page instead of reading every page.",
+    ),
+    (
+        _THEM,
+        "Without an index the database reads the whole table, which is called a full scan.",
+    ),
+    (_ME, "Then I should put an index on every column, right?"),
+    (
+        _THEM,
+        "No, that is a common mistake. Every index makes writing slower, because it must be updated too.",
+    ),
+    (_THEM, "So index only the columns that you search or join on."),
+    (
+        _THEM,
+        "With two columns in one index the order matters. An index on city and then name does not help when you search only by name.",
+    ),
+    (_ME, "Hmm, I do not understand why the order matters."),
+    (_THEM, "We come back to that another time, it needs its own lesson."),
+    (_THEM, "To go deeper, read the chapter about B-trees in the manual."),
+    (_ME, "Okay, and I want to practise with the explain command this weekend."),
+    (_THEM, "Good idea. See you next time."),
+]
+
 # Many small agreements, an exception to a rule, and a limit that is mentioned only once.
 _DETAILS = [
     (_THEM, "Okay so let us go through the delivery report."),
@@ -227,3 +259,4 @@ def _call(said: list[tuple[Speaker, str]]) -> Lines:
 
 LAUNCH, DETAILS, FINISHED = map(_call, (_LAUNCH, _DETAILS, _FINISHED))
 CROSSED, EXPLAINED, MIXED = map(_call, (_CROSSED, _EXPLAINED, _MIXED))
+LESSON = _call(_LESSON)

@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import replace
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -52,6 +53,7 @@ from callnotes.contract import (
     HearingEvent,
     InCallState,
     LineEvent,
+    ModeAnswer,
     ModelTest,
     NoCallState,
     NotesEvent,
@@ -72,7 +74,7 @@ from callnotes.contract import (
     to_data,
 )
 from callnotes.improver import Improver
-from callnotes.models import BlockId, CallNotesError, NoteId, Page, PageId
+from callnotes.models import BlockId, CallNotesError, Mode, NoteId, Page, PageId
 from callnotes.pipeline import Stage, SummarizingPart, Transcribed
 from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
 from callnotes.storage import NAME_FORMAT, call_info
@@ -136,6 +138,14 @@ def _number(value: object) -> float:
     return number
 
 
+def _mode(value: object) -> Mode:
+    """Take a mode from the window."""
+    try:
+        return Mode(_text(value))
+    except ValueError as e:
+        raise CallNotesError("There is no such mode.") from e
+
+
 def _page_id(value: object) -> PageId:
     """Take the name of a page from the window."""
     return PageId(_text(value))
@@ -160,6 +170,21 @@ class Api:
     def _emit(self, event: Event) -> None:
         """Send an event to the window."""
         self._send(to_data(event))
+
+    # --- the mode
+
+    @_safe
+    def current_mode(self) -> ModeAnswer:
+        """Say which mode the window shows."""
+        return ModeAnswer(self.mode)
+
+    @_safe
+    def switch_mode(self, mode: object) -> ModeAnswer:
+        """Show the other mode from now on, also after a restart."""
+        wanted = _mode(mode)
+        # Starting a call uses the same thread, so a call cannot begin in between.
+        self._on_audio(lambda: self._switch_mode(wanted))
+        return ModeAnswer(self.mode)
 
     # --- the start page
 
@@ -192,8 +217,20 @@ class Api:
 
     @_safe
     def open_tasks(self, older: object = False) -> OpenTasks:
-        """Tasks that are not done, from every page."""
-        return tasks_view(self._store.open_tasks(), datetime.now().date(), older=_flag(older))
+        """Tasks that are not done, from every page. What you want to learn does not get old,
+        so none of it is hidden."""
+        shows_all = _flag(older) or self.mode is Mode.PERSONAL
+        return tasks_view(self._store.open_tasks(), datetime.now().date(), older=shows_all)
+
+    @_safe
+    def add_topic(self, topic: object) -> Done:
+        """Put a topic on the list of what to learn. It gets a page, where its notes go."""
+        title = " ".join(_text(topic).split())
+        if not title:
+            raise CallNotesError("Type what you want to learn.")
+        page = Page(self._new_page_id(), title, title_is_mine=True)
+        self._store.save(edit.add_task(page, title))
+        return Done()
 
     # --- a call
 
@@ -217,7 +254,8 @@ class Api:
         except CallNotesError:
             info = PageInfo(state.page, Kind.UNFINISHED)
         if info.page is None:  # there are no notes yet
-            empty = Page(state.page, call=call_info(state.call, state.picked.app))
+            call_now = call_info(state.call, state.picked.app)
+            empty = Page(state.page, call=call_now, mode=self.mode)
             info = PageInfo(state.page, Kind.PAGE, empty)
         call = RunningCall(state.picked.app or "all sound", state.elapsed)
         return InCallState(call, page_view(self._store, info, is_live=True))
@@ -239,7 +277,7 @@ class Api:
     @_safe
     def new_page(self) -> PageAnswer:
         """Make a page without a call."""
-        name = PageId(datetime.now().strftime(NAME_FORMAT) + "-page")
+        name = self._new_page_id()
         self._store.save(Page(name))
         return self._describe(name)
 
@@ -286,6 +324,14 @@ class Api:
         words = _text(text)
         return self._change(
             _page_id(page), lambda p: edit.add_note(p, words) if words.strip() else p
+        )
+
+    @_safe
+    def add_task(self, page: object, text: object) -> PageAnswer:
+        """Add something to do, or to learn, that the user typed."""
+        words = _text(text)
+        return self._change(
+            _page_id(page), lambda p: edit.add_task(p, words) if words.strip() else p
         )
 
     @_safe
@@ -447,7 +493,7 @@ class Api:
         key = None if api_key is None else _text(api_key)
         with self._saving:
             save_profile(parsed, api_key=key)
-            self._next_settings = load_settings()
+            self._next_settings = replace(load_settings(), mode=self.mode)
         if self.is_in_call():
             return SavedSettings("next", self._settings_page())
         self._use_next_settings()
@@ -481,6 +527,30 @@ class Api:
         return Spoken(add_spoken(so_far, said) if said else "")
 
     # --- for the program itself, not for the window
+
+    @property
+    def mode(self) -> Mode:
+        """Which pages the window shows now."""
+        return self._settings.mode
+
+    def _switch_mode(self, mode: Mode) -> None:
+        """Remember the mode and use it. A recording belongs to the mode it began in."""
+        if isinstance(self._state, InCall):
+            raise CallNotesError("End the recording first.")
+        if self._speech:
+            self._speech.cancel()
+            self._speech = None
+        choices.save_mode(self._settings, mode)
+        self._next_settings = replace(self._settings, mode=mode)
+        self._use_next_settings()
+
+    def _new_page_id(self) -> PageId:
+        """Name a page without a call after the current time. Two can be made in one second."""
+        base = datetime.now().strftime(NAME_FORMAT) + "-page"
+        name, number = PageId(base), 2
+        while self._store.has_page(name):
+            name, number = PageId(f"{base}-{number}"), number + 1
+        return name
 
     def apps_to_offer(self, using: set[str]) -> set[str]:
         """Which of the apps that use a microphone are the chosen one."""
@@ -530,14 +600,19 @@ class Api:
 
     def _run_ask(self, mine: int, name: PageId, words: str, block: BlockId | None) -> None:
         """Carry out a request off the window's thread. A newer ask or Stop drops the answer."""
+        # The user can go to the other mode meanwhile. The answer still goes to this page.
+        store, mode = self._store, self.mode
         try:
             state = self._idle()
-            before = {b.id for b in self._store.load(name).blocks}
+            before = {b.id for b in store.load(name).blocks}
             changed = state.ask(name, words, block, lambda: mine == self._ask_run)
             if changed is None:
                 return
             new = [b.id for b in changed.blocks if b.id not in before]
-            self._emit(AskedEvent(block or (new[0] if new else None), self._written(name).page))
+            self._write_files(store, name)
+            if mode is self.mode:
+                page = self._describe(name).page
+                self._emit(AskedEvent(block or (new[0] if new else None), page))
         except CallNotesError as e:
             if mine == self._ask_run:
                 self._emit(AskFailedEvent(str(e)))
@@ -563,9 +638,12 @@ class Api:
         running = apps.list_apps()
         speakers = sources.device_names(speakers=True)
         microphones = sources.device_names(speakers=False)
-        app = choices.choose_app(
-            remembered.app, self._settings.app, running, apps.apps_using_microphone()
-        )
+        if self.mode is Mode.WORK:
+            app = choices.choose_app(
+                remembered.app, self._settings.app, running, apps.apps_using_microphone()
+            )
+        else:  # a lesson can be anywhere, and an open call app is the least likely place
+            app = choices.choose_app(remembered.app, "", (), set())
         speaker = choices.choose_device(remembered.speaker, self._settings.speaker, speakers)
         mic = choices.choose_device(
             remembered.microphone, self._settings.microphone, microphones
@@ -708,11 +786,14 @@ class Api:
 
     def _written(self, page: PageId) -> PageAnswer:
         """Write the text files of a changed call, and describe the page."""
-        saved = self._store.load(page)
-        if saved.call and not self._improver.is_running(page):
-            lines = self._store.load_lines(page)
-            pipeline.write_files(self._store.folder(page), saved, lines)
+        self._write_files(self._store, page)
         return self._describe(page)
+
+    def _write_files(self, store: Store, page: PageId) -> None:
+        """Write the text files of a changed call, unless its full pass will do that."""
+        saved = store.load(page)
+        if saved.call and not self._improver.is_running(page):
+            pipeline.write_files(store.folder(page), saved, store.load_lines(page))
 
 
 def _speech_ready(settings: Settings) -> bool:

@@ -9,6 +9,7 @@ import { SpokenLine } from "./ConversationView";
 export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
   const [mine, theirs, ...others] = page.headings;
   const isEmpty = !page.notes.length;
+  const isPersonal = page.mode === "personal";
   if (isEmpty && page.is_live)
     return (
       <p className="soft" style={{ fontSize: 21 }}>
@@ -29,21 +30,24 @@ export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
           )}
         </p>
       )}
-      {isEmpty ? (
+      {isEmpty && !isPersonal ? (
         <>
           <p className="soft">
             {page.is_improving ? "The notes are being written." : "There are no notes."}
           </p>
-          <AddNote isOpen={open.isAddingNote} />
+          <Add kind="note" label="Add a note" open={open} />
         </>
       ) : (
         <div className="cols">
           <div>
             <Groups names={[mine, theirs]} open={open} page={page} />
+            {isPersonal && !page.is_live && (
+              <Add kind="task" label="Add something to learn" open={open} />
+            )}
           </div>
           <div>
             <Groups names={others} open={open} page={page} />
-            <AddNote isOpen={open.isAddingNote} />
+            <Add kind="note" label={isPersonal ? "Add an idea" : "Add a note"} open={open} />
           </div>
         </div>
       )}
@@ -154,15 +158,29 @@ function Note({
 }
 
 /** A button, which becomes an empty note to type in. */
-const AddNote = ({ isOpen }: { isOpen: boolean }) =>
-  isOpen ? (
+const Add = ({
+  kind,
+  label,
+  open,
+}: {
+  kind: "note" | "task";
+  label: string;
+  open: OpenPage;
+}) =>
+  open.adding === kind ? (
     <div className="it plain">
       <div className="new-note">
-        <Editable className="tx" label="New note" text="" hasFocus onSave={addNote} />
+        <Editable
+          className="tx"
+          label="New note"
+          text=""
+          hasFocus
+          onSave={(typed) => addNote(kind, typed)}
+        />
       </div>
     </div>
   ) : (
-    <button className="quiet" onClick={() => updatePage(() => ({ isAddingNote: true }))}>
-      Add a note
+    <button className="quiet" onClick={() => updatePage(() => ({ adding: kind }))}>
+      {label}
     </button>
   );

@@ -19,7 +19,7 @@ const NOTHING_YET: Omit<OpenPage, "page"> = {
   explained: null,
   reached: null,
   fresh: new Set(),
-  isAddingNote: false,
+  adding: null,
   selection: null,
   changed: null,
   line: { kind: "ready" },
@@ -106,9 +106,9 @@ export function reachNote(page: NotesPage, step: 1 | -1) {
     ?.scrollIntoView({ block: "nearest" });
 }
 
-export async function addNote(text: string) {
-  if (text) await changePage("add_note", text);
-  updatePage(() => ({ isAddingNote: false }));
+export async function addNote(kind: "note" | "task", text: string) {
+  if (text) await changePage(`add_${kind}`, text);
+  updatePage(() => ({ adding: null }));
 }
 
 export async function copyPage() {

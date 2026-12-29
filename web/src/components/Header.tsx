@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { followCall } from "../actions/call";
 import { changePage, copyPage, showConversation } from "../actions/page";
 import { openSettings } from "../actions/settings";
-import { makePage, openStart } from "../actions/start";
+import { makePage, openStart, switchMode } from "../actions/start";
+import type { Mode } from "../contract";
 import { useAppState, type OpenPage } from "../state";
 
 export function Header() {
@@ -27,6 +28,7 @@ function Buttons(): ReactNode {
       return (
         <>
           <b>call-notes</b>
+          {!call && <Modes />}
           <span className="push" />
           {call ? (
             <button onClick={() => void followCall()}>Back to the call</button>
@@ -43,6 +45,25 @@ function Buttons(): ReactNode {
   }
 }
 
+const MODES: { mode: Mode; name: string }[] = [
+  { mode: "work", name: "Work" },
+  { mode: "personal", name: "Personal" },
+];
+
+/** Work and personal pages are never shown together. */
+function Modes() {
+  const { mode: shown } = useAppState();
+  return (
+    <div className="fold" role="group" aria-label="Mode">
+      {MODES.map(({ mode, name }) => (
+        <button key={mode} aria-pressed={mode === shown} onClick={() => void switchMode(mode)}>
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const Back = () => <button onClick={() => void openStart()}>All notes</button>;
 
 function PageButtons({ open: { page, isConversation } }: { open: OpenPage }) {
@@ -51,6 +72,7 @@ function PageButtons({ open: { page, isConversation } }: { open: OpenPage }) {
   return (
     <>
       <Back />
+      {isNotes && page.mode === "personal" && <span className="soft">Personal</span>}
       {isNotes && page.is_call ? (
         <div className="fold push" role="group" aria-label="View">
           <button aria-pressed={!isConversation} onClick={() => showConversation(false)}>

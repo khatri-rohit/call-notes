@@ -37,7 +37,7 @@ function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
       <Editable
         as="h1"
         label="Title"
-        text={isLive ? "Your call" : title}
+        text={isLive ? (page.mode === "personal" ? "Your lesson" : "Your call") : title}
         isFixed={isLive}
         onSave={async (typed, isChanged) => isChanged && changePage("rename", typed)}
       />
@@ -54,7 +54,7 @@ function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
         <ConversationView page={page} fresh={open.fresh} />
       ) : (
         <>
-          {page.is_call && <NotesView open={open} page={page} />}
+          {(page.is_call || page.mode === "personal") && <NotesView open={open} page={page} />}
           <div id="blocks">
             {page.blocks.map((block) => (
               <BlockView

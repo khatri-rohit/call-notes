@@ -1,6 +1,13 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { followCall, startCall } from "../actions/call";
-import { loadStart, loadTasks, openPageById, search, tickTask } from "../actions/start";
+import {
+  addTopic,
+  loadStart,
+  loadTasks,
+  openPageById,
+  search,
+  tickTask,
+} from "../actions/start";
 import { Marked } from "../components/Marked";
 import { StartSentence } from "../components/StartSentence";
 import type { ListedTask, StartPage } from "../contract";
@@ -10,7 +17,7 @@ import { useAppState } from "../state";
 const LOOK_AGAIN_MS = 4000;
 
 export function StartView() {
-  const { start, call } = useAppState();
+  const { start, call, mode } = useAppState();
   return (
     <div className="wrap">
       {call && <RunningCall />}
@@ -18,7 +25,7 @@ export function StartView() {
       {!call && !start && (
         <p className="soft">Windows did not say what can be recorded. Start the app again.</p>
       )}
-      <Tasks />
+      {mode === "personal" ? <ToLearn /> : <Tasks />}
       <Search />
     </div>
   );
@@ -36,7 +43,8 @@ const RunningCall = () => (
 );
 
 function StartCall({ start }: { start: StartPage }) {
-  const { isStarting } = useAppState();
+  const { isStarting, mode } = useAppState();
+  const isPersonal = mode === "personal";
 
   // Apps open and headsets are plugged in while this page waits.
   useEffect(() => {
@@ -48,14 +56,19 @@ function StartCall({ start }: { start: StartPage }) {
 
   return (
     <>
-      <StartSentence prefix="Take notes on my call in" start={start} />
+      <StartSentence
+        prefix={isPersonal ? "Take notes on what I learn in" : "Take notes on my call in"}
+        start={start}
+      />
       <div className="go">
         <button className="btn" disabled={isStarting} onClick={() => void startCall()}>
           {isStarting ? "Starting" : "Start"}
         </button>
         <span className="soft">
-          <span className={start.is_problem ? "hint problem" : "hint"}>{start.ready}</span> Tell
-          everyone that you are recording.
+          <span className={start.is_problem ? "hint problem" : "hint"}>{start.ready}</span>{" "}
+          {isPersonal
+            ? "If other people talk, tell them that you are recording."
+            : "Tell everyone that you are recording."}
           {start.is_cloud &&
             " The words, never the sound, go to your notes model while you talk."}
         </span>
@@ -75,6 +88,48 @@ function Tasks() {
           Show older
         </button>
       )}
+    </div>
+  );
+}
+
+/** The topics and tasks of all personal pages. Each one opens its page. */
+function ToLearn() {
+  const { mine } = useAppState().tasks;
+  const [topic, setTopic] = useState("");
+  const add = async () => {
+    if (topic.trim() && (await addTopic(topic))) setTopic("");
+  };
+  return (
+    <div id="owed">
+      <h2>To learn</h2>
+      <ul className="owed">
+        {mine.map((task) => (
+          <li className="it" key={`${task.page} ${task.note}`}>
+            <button
+              role="checkbox"
+              aria-checked="false"
+              aria-label={`Learned: ${task.text}`}
+              onClick={() => void tickTask(task)}
+            />
+            <button className="topic" onClick={() => void openPageById(task.page)}>
+              <span className="tx">{task.text}</span>{" "}
+              {task.deadline && <span className="when">{task.deadline} </span>}
+              {task.heading !== task.text && <span className="soft">{task.heading}</span>}
+            </button>
+          </li>
+        ))}
+        <li>
+          <input
+            className="find"
+            placeholder="Add something to learn"
+            aria-label="Add something to learn"
+            autoComplete="off"
+            value={topic}
+            onChange={(event) => setTopic(event.currentTarget.value)}
+            onKeyDown={(event) => event.key === "Enter" && void add()}
+          />
+        </li>
+      </ul>
     </div>
   );
 }

@@ -50,6 +50,7 @@ def page_view(
     lines = store.load_lines(page.id)
     return NotesPage(
         id=page.id,
+        mode=page.mode,
         heading=report.heading(page),
         title=page.title,
         when=day_and_time(page.id),
@@ -62,11 +63,14 @@ def page_view(
         has_audio=has_audio,
         can_undo=store.can_undo(page.id),
         unheard="" if is_live else unheard(page, lines),
-        headings=report.headings(page.them),
+        headings=report.headings(page.mode, page.them),
         opening=report.opening(page),
         notes=[
             NoteView(
-                note.id, report.heading_of(note.content, page.them), note.content, note.quotes
+                note.id,
+                report.heading_of(note.content, page.mode, page.them),
+                note.content,
+                note.quotes,
             )
             for note in page.notes
         ],

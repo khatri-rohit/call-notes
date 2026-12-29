@@ -57,12 +57,13 @@ class PageInfo:
 
 
 class Store:
-    """All pages in DATA_DIR: calls, and pages without a call."""
+    """All pages of one mode: calls, and pages without a call."""
 
     def __init__(self, settings: Settings) -> None:
         """Use the data folder from the settings. Nothing is created until a page is saved."""
-        self._calls = settings.data_dir / CALLS
-        self._pages = settings.data_dir / PAGES
+        self._mode = settings.mode
+        self._calls = settings.mode_dir / CALLS
+        self._pages = settings.mode_dir / PAGES
 
     def folder(self, page: PageId) -> Call:
         """Give the paths of a page's files. The folder may not exist."""
@@ -77,7 +78,7 @@ class Store:
         words = search.casefold().split()
         found = []
         for folder in self._folders():
-            info = _describe(folder)
+            info = self._describe(folder)
             if info and all(word in _searchable(folder, info) for word in words):
                 found.append(info)
         return found
@@ -122,7 +123,7 @@ class Store:
 
     def info(self, page: PageId) -> PageInfo:
         """Say what one page holds."""
-        info = _describe(self.folder(page))
+        info = self._describe(self.folder(page))
         if info is None:
             raise CallNotesError("This page no longer exists.")
         return info
@@ -157,7 +158,7 @@ class Store:
         path = _current(folder)
         if path is None:
             raise CallNotesError(f"{page} has no page yet. Make one with 'process {page}'.")
-        return _read_page(folder, path)
+        return self._read_page(folder, path)
 
     def load_text(self, page: PageId) -> str:
         """Read the notes of an older call that has only text files."""
@@ -176,7 +177,7 @@ class Store:
         """
         folder = self._folder_for(page)
         current = _current(folder)
-        saved = _read_page(folder, current).revision if current else 0
+        saved = self._read_page(folder, current).revision if current else 0
         if page.revision != saved:
             raise CallNotesError(f"{page.id} was changed somewhere else. Open it again.")
         folder.folder.mkdir(parents=True, exist_ok=True)
@@ -186,7 +187,7 @@ class Store:
             write_atomic(
                 folder.history / f"{saved:04}.json", current.read_text(encoding="utf-8")
             )
-        page = replace(page, revision=saved + 1)
+        page = replace(page, revision=saved + 1, mode=self._mode)
         _write_json(folder.page_data, page_to_data(page))
         folder.note.unlink(missing_ok=True)  # it is in history now
         return page
@@ -214,7 +215,7 @@ class Store:
             earlier = _history(folder)
             if not earlier:
                 raise CallNotesError("There is nothing to undo.")
-            restored = replace(_read_page(folder, earlier[-1]), revision=now.revision + 1)
+            restored = replace(self._read_page(folder, earlier[-1]), revision=now.revision + 1)
             _write_json(folder.page_data, page_to_data(restored))
             folder.note.unlink(missing_ok=True)
             earlier[-1].unlink()
@@ -276,20 +277,28 @@ class Store:
         self.folder(page.id)  # checks the name
         return Call((self._calls if page.call else self._pages) / page.id)
 
+    def _describe(self, folder: Call) -> PageInfo | None:
+        """Find out what a folder holds. None means that it is not a page at all."""
+        name = PageId(folder.name)
+        if current := _current(folder):
+            try:
+                return PageInfo(name, Kind.PAGE, self._read_page(folder, current))
+            except CallNotesError:
+                return PageInfo(name, Kind.DAMAGED)
+        if folder.notes.exists():
+            return PageInfo(name, Kind.TEXT)
+        if any(path.exists() for path in (*map(folder.audio, Speaker), folder.transcript)):
+            return PageInfo(name, Kind.UNFINISHED)
+        return None
 
-def _describe(folder: Call) -> PageInfo | None:
-    """Find out what a folder holds. None means that it is not a page at all."""
-    name = PageId(folder.name)
-    if current := _current(folder):
-        try:
-            return PageInfo(name, Kind.PAGE, _read_page(folder, current))
-        except CallNotesError:
-            return PageInfo(name, Kind.DAMAGED)
-    if folder.notes.exists():
-        return PageInfo(name, Kind.TEXT)
-    if any(path.exists() for path in (*map(folder.audio, Speaker), folder.transcript)):
-        return PageInfo(name, Kind.UNFINISHED)
-    return None
+    def _read_page(self, folder: Call, path: Path) -> Page:
+        """Read a page in either format, and mark it with the mode of this store."""
+
+        def convert(data: Any) -> Page:
+            """Choose the format by its version number."""
+            return replace(page_from_data(folder, data), mode=self._mode)
+
+        return _read(path, convert)
 
 
 def _searchable(folder: Call, info: PageInfo) -> str:
@@ -360,16 +369,6 @@ def _read(path: Path, convert: Callable[[Any], T]) -> T:
         return convert(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise CallNotesError(f"Cannot read {path}: {e!r}") from e
-
-
-def _read_page(folder: Call, path: Path) -> Page:
-    """Read a page in either format."""
-
-    def convert(data: Any) -> Page:
-        """Choose the format by its version number."""
-        return page_from_data(folder, data)
-
-    return _read(path, convert)
 
 
 def _line(item: dict[str, Any]) -> Utterance:

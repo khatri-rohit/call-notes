@@ -13,6 +13,13 @@ class CallNotesError(Exception):
     """A known problem whose message is shown to the user."""
 
 
+class Mode(StrEnum):
+    """A separate place in the app. It decides where pages are and what their notes are for."""
+
+    WORK = "work"
+    PERSONAL = "personal"
+
+
 class Speaker(StrEnum):
     """One side of the call. Each side has its own recording."""
 
@@ -259,6 +266,7 @@ class Page:
     notes: tuple[Note, ...] = ()
     blocks: tuple[Block, ...] = ()
     revision: int = 0  # 0 until it is saved
+    mode: Mode = Mode.WORK  # set by the store from its folder, and not saved in the page
 
 
 Lines = Sequence[Utterance]

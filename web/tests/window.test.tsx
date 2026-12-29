@@ -57,6 +57,7 @@ const FLOW: DiagramBlock = {
 };
 const makePage = (more: Partial<NotesPage> = {}): NotesPage => ({
   id: "c1",
+  mode: "work",
   state: "page",
   heading: "Launch",
   title: "Launch",
@@ -116,6 +117,7 @@ beforeEach(() => {
   update(INITIAL);
   calls = [];
   answers = {
+    current_mode: () => ({ mode: "work" }),
     call_state: () => ({ call: null }),
     settings_page: () => SETTINGS,
     save_settings: () => ({ applied: "now", settings: SETTINGS }),
@@ -500,4 +502,58 @@ test("the keyboard moves between notes, ticks and explains them, and undoes", as
   expect(asked("undo")).toHaveLength(0); // it undoes what was typed there
   fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
   await waitFor(() => expect(asked("undo")).toEqual([["c1"]]));
+});
+
+test("switching to Personal shows its own list, and nothing of Work", async () => {
+  answers.open_tasks = () => ({
+    mine: [
+      { page: "c1", note: "i1", text: "Send it", deadline: "", heading: "Launch", day: "" },
+    ],
+    theirs: [],
+    older: 0,
+  });
+  await openStart();
+  await screen.findByText("Send it");
+  answers.switch_mode = () => ({ mode: "personal" });
+  answers.pages = () => ({ pages: [] });
+  answers.open_tasks = () => ({
+    mine: [{ page: "p1", note: "i1", text: "Rust", deadline: "", heading: "Rust", day: "" }],
+    theirs: [],
+    older: 0,
+  });
+  fireEvent.click(button("Personal"));
+  await screen.findByText("To learn");
+  await screen.findByRole("button", { name: "Rust" });
+  expect(asked("switch_mode")).toEqual([["personal"]]);
+  expect(screen.queryByText("Send it")).toBeNull();
+  expect(screen.queryByText("Launch")).toBeNull();
+  expect(button("Personal").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("a topic is added once, and stays in the field if that fails", async () => {
+  answers.current_mode = () => ({ mode: "personal" });
+  await openStart();
+  const field = screen.getByRole("textbox", { name: "Add something to learn" });
+  answers.add_topic = () => ({ error: "Windows could not write a file." });
+  fireEvent.change(field, { target: { value: "Closures" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await screen.findByText("Windows could not write a file.");
+  expect(field).toHaveProperty("value", "Closures");
+  answers.add_topic = () => ({});
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(field).toHaveProperty("value", ""));
+  expect(asked("add_topic")).toEqual([["Closures"], ["Closures"]]);
+  expect(asked("start_call")).toHaveLength(0);
+});
+
+test("a personal page without a lesson takes ideas and things to learn", async () => {
+  const page = makePage({ mode: "personal", is_call: false, notes: [] });
+  answers.add_task = () => ({ page });
+  await openPage(page);
+  fireEvent.click(button("Add something to learn"));
+  await edit(screen.getByLabelText("New note"), "Read about send");
+  expect(asked("add_task")).toEqual([["c1", "Read about send"]]);
+  fireEvent.click(await screen.findByRole("button", { name: "Add an idea" }));
+  await edit(screen.getByLabelText("New note"), "Yield: pauses");
+  expect(asked("add_note")).toEqual([["c1", "Yield: pauses"]]);
 });

@@ -7,11 +7,12 @@ import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 from callnotes import log, pipeline, report
 from callnotes.config import Settings
 from callnotes.contract import AnyPage, Event, ImprovedEvent, ProgressEvent
-from callnotes.models import CallNotesError, NoteId, PageId, Speaker
+from callnotes.models import CallNotesError, Mode, NoteId, PageId, Speaker
 from callnotes.store import Store
 
 OnEvent = Callable[[Event], None]
@@ -34,7 +35,6 @@ class Improver:
         self._emit = emit
         self._describe = describe
         self._is_in_call = is_in_call or (lambda: False)
-        self._store = Store(settings)
         self._log = logger or logging.getLogger("callnotes")
         self._lock = threading.Lock()
         self._running: set[PageId] = set()
@@ -47,7 +47,12 @@ class Improver:
 
     def queue(self, page: PageId, app: str = "") -> None:
         """Start the full pass of a page, unless it is running already."""
-        folder = self._store.folder(page)
+        self._queue(self._settings, page, app)
+
+    def _queue(self, settings: Settings, page: PageId, app: str = "") -> None:
+        """Start a pass that keeps these settings, and so its mode, also when it has to wait
+        for its turn."""
+        folder = Store(settings).folder(page)
         if not all(folder.audio(speaker).exists() for speaker in Speaker):
             raise CallNotesError("The recording of this call is gone.")
         with self._lock:
@@ -55,8 +60,7 @@ class Improver:
                 return
             self._running.add(page)
         try:
-            # A pass keeps the settings of now, also when it has to wait for its turn.
-            self._passes.submit(self.run, page, app, self._settings)
+            self._passes.submit(self.run, page, app, settings)
         except RuntimeError:  # the improver was closed
             with self._lock:
                 self._running.discard(page)
@@ -100,15 +104,17 @@ class Improver:
     def use(self, settings: Settings) -> None:
         """Use these from the next pass. A running pass keeps the ones it started with."""
         self._settings = settings
-        self._store = Store(settings)
 
     def resume(self) -> None:
-        """Finish calls whose notes never got the full recording, such as after a restart."""
-        for page in self._store.needing_pass():
-            try:
-                self.queue(page)
-            except CallNotesError:
-                continue
+        """Finish calls whose notes never got the full recording, such as after a restart. The
+        window can be in either mode by then."""
+        for mode in Mode:
+            settings = replace(self._settings, mode=mode)
+            for page in Store(settings).needing_pass():
+                try:
+                    self._queue(settings, page)
+                except CallNotesError:
+                    continue
 
     def close(self) -> None:
         """Wait for the pass that is running, and take no more."""

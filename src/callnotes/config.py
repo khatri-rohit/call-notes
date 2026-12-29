@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from callnotes.models import CallNotesError
+from callnotes.models import CallNotesError, Mode
 
 # Works because uv installs the project in editable mode, so this file is not copied.
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +58,13 @@ class Settings:
     summary_api_key: str = field(repr=False)  # kept out of logs
     summary_language: str
     your_name: str
+    mode: Mode = Mode.WORK  # chosen in the window, not in .env
+
+    @property
+    def mode_dir(self) -> Path:
+        """Where the pages of this mode are. Work has no folder of its own, because it was
+        there first."""
+        return self.data_dir if self.mode is Mode.WORK else self.data_dir / self.mode
 
     @property
     def speech_url(self) -> str:

@@ -74,6 +74,13 @@ def add_note(page: Page, text: str) -> Page:
     return replace(page, notes=(*page.notes, new))
 
 
+def add_task(page: Page, text: str) -> Page:
+    """Add something to do, or to learn, that the user typed."""
+    task = Task(text.strip(), Speaker.ME)
+    new = Note(next_note_id(n.id for n in page.notes), task, is_mine=True)
+    return replace(page, notes=(*page.notes, new))
+
+
 def mark_line(page: Page, line: Utterance) -> Page:
     """Keep this spoken line as a note of the user's. No model is needed."""
     quote = Quote(line.start, line.speaker, line.text)

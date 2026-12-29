@@ -13,7 +13,8 @@ from typing import Any, get_args
 import pytest
 import requests
 
-from callnotes import audio, live, log, pipeline, report, typescript, wav, window
+from callnotes import audio, choices, live, log, pipeline, report, typescript, wav, window
+from callnotes.apps import App
 from callnotes.choices import apps_to_offer
 from callnotes.config import Settings, load_settings
 from callnotes.contract import Data, Event, ImprovedEvent
@@ -24,6 +25,7 @@ from callnotes.models import (
     CallInfo,
     Change,
     Decision,
+    Mode,
     Note,
     NoteId,
     Page,
@@ -39,6 +41,7 @@ from callnotes.models import (
 )
 from callnotes.offer import Area, place
 from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
+from callnotes.sources import DeviceNames
 from callnotes.store import Store
 from callnotes.view import day, unheard
 from callnotes.window import MAX_EVENTS, UI, Api, Events
@@ -309,7 +312,7 @@ def test_recording_events_are_short_sentences() -> None:
     assert say(audio.Switched(ME, "Laptop", True)) == "Unplugged. Now using Laptop."
     assert say(audio.Switched(THEM, "Cliq", False)) == "Now recording Cliq."
     assert say(audio.Silent(ME)).endswith("Is it muted?")
-    assert report.headings("Asha")[1] == "For Asha"
+    assert report.headings(Mode.WORK, "Asha")[1] == "For Asha"
 
 
 def test_bad_argument_from_the_window_is_an_answer(api: Api) -> None:
@@ -557,3 +560,123 @@ def test_settings_saved_during_a_call_are_used_after_it(
     monkeypatch.setattr(call, "picked", Picked("Cliq", "", ""), raising=False)
     assert api._finish_call()
     assert api._settings.your_name == "Priya"
+
+
+def test_modes_never_show_each_others_pages(api: Api, settings: Settings) -> None:
+    """Search, lists and tasks each read the pages in their own way."""
+    assert api.current_mode() == {"mode": "work"}
+    assert api.switch_mode("personal") == {"mode": "personal"}
+    assert api.pages()["pages"] == [] and api.search("pricing")["hits"] == []
+    assert api.open_tasks()["mine"] == [] and "error" in api.open(NAME)
+    assert api.add_topic("  Rust   ownership ") == {}
+    assert api.open_tasks()["mine"][0]["text"] == "Rust ownership"
+    api.switch_mode("work")
+    assert [page["heading"] for page in api.pages()["pages"]] == ["Launch"]
+    assert api.search("ownership")["hits"] == []
+    assert [task["text"] for task in api.open_tasks(True)["mine"]] == ["Send text"]
+    assert not (settings.data_dir / "personal" / "calls").exists()
+
+
+def test_mode_and_its_choices_are_remembered(api: Api, settings: Settings) -> None:
+    """The app for a lesson is another one than the app for a call."""
+    choices.save(settings, choices.Remembered("Cliq"))
+    api.switch_mode("personal")
+    assert choices.load(api._settings) == choices.Remembered()
+    choices.save(api._settings, choices.Remembered("chrome"))
+    assert choices.load(settings).app == "Cliq"
+    assert choices.load_mode(settings) is Mode.PERSONAL
+    (settings.data_dir / choices.MODE_FILE).write_text("nonsense", encoding="utf-8")
+    assert choices.load_mode(settings) is Mode.WORK
+    assert "error" in api.switch_mode("nonsense")
+
+
+def test_mode_cannot_change_while_recording(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rest of the call would be looked for in the wrong place."""
+    monkeypatch.setattr(api, "_state", object.__new__(InCall))
+    assert "End the recording" in api.switch_mode("personal")["error"]
+    assert api.mode is Mode.WORK
+
+
+def test_saving_settings_keeps_the_mode(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings are read again from files that do not know the mode."""
+    monkeypatch.setattr(window, "save_profile", lambda *_, **_kw: None)
+    monkeypatch.setattr(window, "load_settings", lambda: replace(settings, your_name="Priya"))
+    api.switch_mode("personal")
+    api.save_settings({"YOUR_NAME": "Priya"})
+    assert api._settings.your_name == "Priya" and api.mode is Mode.PERSONAL
+
+
+def test_topic_gets_a_page_that_takes_notes(api: Api) -> None:
+    """Two topics added in the same second must both be kept."""
+    api.switch_mode("personal")
+    api.add_topic("Closures")
+    api.add_topic("Generators")
+    assert "error" in api.add_topic("  ")
+    tasks = api.open_tasks()["mine"]
+    assert {task["heading"] for task in tasks} == {"Closures", "Generators"}
+    page = api.open(tasks[0]["page"])["page"]
+    assert page["mode"] == "personal" and page["opening"] == []
+    page = api.add_note(page["id"], "Yield: pauses a function")["page"]
+    page = api.add_task(page["id"], "Read about send")["page"]
+    assert [note["group"] for note in page["notes"]] == ["To learn", "Key ideas", "To learn"]
+    assert page["opening"][0][0] == "1 key idea. "
+
+
+def test_answer_reaches_its_page_after_switching(
+    api: Api, events: list[Data], settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The words of a request are never lost, but the other mode does not show them."""
+    from callnotes import session
+
+    def slow(*_: Any) -> TextBlock:
+        """Go to the other mode before answering."""
+        api.switch_mode("personal")
+        return TextBlock(BlockId("b1"), "answer")
+
+    monkeypatch.setattr(session, "ask", slow)
+    api._run_ask(0, NAME, "x", None)
+    assert events == []
+    assert len(Store(settings).load(NAME).blocks) == 1
+
+
+def test_calls_of_both_modes_are_finished_after_a_restart(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window opens in one of them, and the other must not wait for that."""
+    done: list[tuple[Mode, str]] = []
+    unfinished = Page(PageId("2026-01-06_090000"), call=CallInfo("", None, 1, is_final=False))
+    for mode in Mode:
+        store = Store(replace(settings, mode=mode))
+        store.save(unfinished)
+        for speaker in Speaker:
+            with wav.open_writer(store.folder(unfinished.id).audio(speaker)) as writer:
+                writer.writeframes(b"\0" * 320)
+
+    def write(used: Settings, call: Any, *_: Any, **_kw: Any) -> None:
+        """Remember which recording was used."""
+        done.append((used.mode, call.folder.parent.parent.name))
+
+    monkeypatch.setattr(pipeline, "write_notes", write)
+    improver = Improver(settings, lambda _event: None, lambda _page: None)
+    improver.resume()
+    improver.close()
+    assert (Mode.PERSONAL, "personal") in done
+    assert len(done) == 2
+
+
+def test_open_call_app_is_not_suggested_for_a_lesson(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recording it would miss the video. What was chosen for lessons still counts."""
+    monkeypatch.setattr("callnotes.apps.list_apps", lambda: [App("Cliq", 1)])
+    monkeypatch.setattr("callnotes.apps.apps_using_microphone", lambda: {"Cliq"})
+    monkeypatch.setattr("callnotes.sources.device_names", lambda **_: DeviceNames("", ()))
+    monkeypatch.setattr(window, "_ready_line", lambda *_: ("Ready.", False))
+    assert api.start_page()["app"] == "Cliq"
+    api.switch_mode("personal")
+    assert api.start_page()["app"] == ""
+    assert api.choose("app", "chrome")["app"] == "chrome"
+    api.switch_mode("work")
+    assert api.start_page()["app"] == "Cliq"
