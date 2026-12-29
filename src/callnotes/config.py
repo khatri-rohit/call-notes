@@ -1,8 +1,8 @@
 """Read the settings and check them at startup.
 
-Values come from four places. Later ones win: defaults, the Windows profile, .env, and
-environment variables that start with CALLNOTES_. The API key is stored in Credential
-Manager, never in the profile file.
+Values come from four places. Later ones win: defaults, .env, what was changed in the window,
+and environment variables that start with CALLNOTES_. The window saves in the Windows profile,
+and the API key in Credential Manager, so the app also works without a .env.
 """
 
 import json
@@ -99,20 +99,16 @@ def load_settings(
         profile = _read_profile(environment)
     env_file = root / ".env"
     chosen = read_env_file(env_file) if env_file.exists() else {}
-    overrides = {
-        name.removeprefix(OVERRIDE_PREFIX): value.strip()
-        for name, value in environment.items()
-        if name.startswith(OVERRIDE_PREFIX) and name != "CALLNOTES_WINDOW"
-    }
+    overrides = _overrides(environment)
     for name in (chosen.keys() | overrides.keys()) - defaults.keys():
         similar = get_close_matches(name, defaults, n=1)
         hint = f"Did you mean {similar[0]}?" if similar else "See .env.example."
         raise CallNotesError(f"There is no setting called {name}. {hint}")
-    values = {**defaults, **profile, **chosen, **overrides}
+    values = {**defaults, **chosen, **profile, **overrides}
     uses_machine = environment is os.environ
     api_key = values["SUMMARY_API_KEY"]
-    if uses_machine and not api_key:
-        api_key = _read_credential()
+    if uses_machine and "SUMMARY_API_KEY" not in overrides:
+        api_key = _read_credential() or api_key
     provider = _choice(values, "SUMMARY_PROVIDER", ("ollama", "openai", "none"))
     return Settings(
         data_dir=_data_dir(root, values, environment, env_file.exists(), profile, overrides),
@@ -137,10 +133,19 @@ def load_settings(
     )
 
 
-def locked_names(root: Path = PROJECT_ROOT) -> frozenset[str]:
-    """Setting names that come from .env, so the window must not change them."""
-    env_file = root / ".env"
-    return frozenset(read_env_file(env_file)) if env_file.exists() else frozenset()
+def locked_names(environment: Mapping[str, str] = os.environ) -> frozenset[str]:
+    """Settings that an environment variable fixes for this run. Changing them in the window
+    would have no effect, so it does not offer that."""
+    return frozenset(_overrides(environment))
+
+
+def _overrides(environment: Mapping[str, str]) -> dict[str, str]:
+    """Return the settings among the environment variables, without their prefix."""
+    return {
+        name.removeprefix(OVERRIDE_PREFIX): value.strip()
+        for name, value in environment.items()
+        if name.startswith(OVERRIDE_PREFIX) and name != "CALLNOTES_WINDOW"
+    }
 
 
 def needs_setup(root: Path = PROJECT_ROOT, environment: Mapping[str, str] = os.environ) -> bool:
@@ -158,16 +163,11 @@ def save_profile(
     root: Path = PROJECT_ROOT,
     environment: Mapping[str, str] = os.environ,
 ) -> None:
-    """Write what the window changed. Names that are set in .env are refused, and so are
-    values with which the app could not start again."""
-    locked = locked_names(root)
+    """Write what the window changed, which then wins over .env. Values with which the app
+    could not start again are refused."""
     for name in changes:
         if name not in PROFILE_KEYS:
             raise CallNotesError(f"There is no setting called {name}.")
-        if name in locked:
-            raise CallNotesError(f"{name} is set in .env, so the window cannot change it.")
-    if api_key is not None and "SUMMARY_API_KEY" in locked:
-        raise CallNotesError("SUMMARY_API_KEY is set in .env, so the window cannot change it.")
     path = _profile_path(environment)
     if path is None:
         raise CallNotesError("Windows did not say where to save settings.")

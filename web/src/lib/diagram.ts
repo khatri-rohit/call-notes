@@ -1,271 +1,270 @@
-import type { BlockJson, DiagramEdge, DiagramNode } from "../vite-env.d";
-import { amount, esc } from "./utils";
+import type { DiagramBlock, Edge, Node } from "../contract";
+import { escapeHtml } from "./html";
 
 const NODE_HEIGHT = 50;
+const HALF_HEIGHT = NODE_HEIGHT / 2;
+const LETTER_WIDTH = 8.6;
 
-type PlaceResult = {
-  at: Record<string, [number, number]>;
+type Point = [x: number, y: number];
+
+/** Where everything is. Level 0 is where the diagram begins. */
+type Layout = {
+  centres: Record<string, Point>;
   level: Record<string, number>;
-  back: Set<DiagramEdge>;
-  via: Map<DiagramEdge, string[]>;
+  /** Arrows that lead back to an earlier box. */
+  back: Set<Edge>;
+  /** The free places that a long arrow passes, one for each level in between. */
+  via: Map<Edge, string[]>;
+  nodeWidth: number;
   width: number;
-  w: number;
-  h: number;
+  height: number;
+  /** Whether the diagram runs from top to bottom, because it is too wide otherwise. */
   isTall: boolean;
 };
 
-function layers(b: BlockJson) {
-  const nodes = b.nodes ?? [];
-  const edges = b.edges ?? [];
-  const out: Record<string, DiagramEdge[]> = {};
-  const back = new Set<DiagramEdge>();
-  const level: Record<string, number> = {};
-  const seen: Record<string, number> = {};
-  nodes.forEach((n) => {
-    out[n.id] = edges.filter((e) => e.source === n.id);
-    level[n.id] = 0;
-  });
+/** Give each box the level after the last box that leads to it. */
+function findLevels({ nodes, edges }: DiagramBlock) {
+  const back = new Set<Edge>();
+  const level = Object.fromEntries(nodes.map((node) => [node.id, 0]));
+  const state: Record<string, "open" | "done"> = {};
   const walk = (id: string) => {
-    seen[id] = 1;
-    out[id].forEach((e) => {
-      if (seen[e.target] === 1) back.add(e);
-      else if (!seen[e.target]) walk(e.target);
-    });
-    seen[id] = 2;
+    state[id] = "open";
+    for (const edge of edges.filter(({ source }) => source === id)) {
+      if (state[edge.target] === "open") back.add(edge);
+      else if (!state[edge.target]) walk(edge.target);
+    }
+    state[id] = "done";
   };
-  const isTarget = new Set(edges.map((e) => e.target));
-  [...nodes]
-    .sort((x, y) => Number(isTarget.has(x.id)) - Number(isTarget.has(y.id)))
-    .forEach((n) => {
-      if (!seen[n.id]) walk(n.id);
-    });
-  nodes.forEach(() =>
-    edges.forEach((e) => {
-      if (!back.has(e))
-        level[e.target] = Math.max(level[e.target], level[e.source] + 1);
-    }),
-  );
+  const targets = new Set(edges.map((edge) => edge.target));
+  const beginnings = nodes.filter((node) => !targets.has(node.id));
+  for (const { id } of [...beginnings, ...nodes]) if (!state[id]) walk(id);
+  // The longest way has at most as many steps as there are boxes.
+  for (let step = 0; step < nodes.length; step++)
+    for (const edge of edges)
+      if (!back.has(edge))
+        level[edge.target] = Math.max(level[edge.target], level[edge.source] + 1);
   return { level, back };
 }
 
-function places(b: BlockJson, room: number): PlaceResult {
-  const nodes = b.nodes ?? [];
-  const edges = b.edges ?? [];
-  const { level, back } = layers(b);
-  const columns: DiagramNode[][] = [];
-  const via = new Map<DiagramEdge, string[]>();
-  nodes.forEach((n) => {
-    (columns[level[n.id]] ??= []).push(n);
-  });
-  const links: [string, string, number][] = [];
-  edges.forEach((e, i) => {
-    if (back.has(e)) return;
-    let from = e.source;
-    for (let l = level[e.source] + 1; l < level[e.target]; l++) {
-      const id = `via ${i} ${l}`;
-      columns[l].push({ id, label: "", kind: "via" });
-      via.set(e, [...(via.get(e) ?? []), id]);
-      links.push([from, id, l - 1]);
-      from = id;
+/** Put the boxes of a level, and the places for long arrows, in an order with few crossings. */
+function findColumns({ nodes, edges }: DiagramBlock, level: Layout["level"], back: Set<Edge>) {
+  const columns: string[][] = [];
+  for (const { id } of nodes) (columns[level[id]] ??= []).push(id);
+  const via: Layout["via"] = new Map();
+  const before: Record<string, string[]> = {};
+  const link = (from: string, to: string) => (before[to] ??= []).push(from);
+  edges.forEach((edge, index) => {
+    if (back.has(edge)) return;
+    const places: string[] = [];
+    for (let at = level[edge.source] + 1; at < level[edge.target]; at++) {
+      const place = `via ${index} ${at}`;
+      columns[at].push(place);
+      places.push(place);
     }
-    links.push([from, e.target, level[e.target] - 1]);
+    via.set(edge, places);
+    const way = [edge.source, ...places, edge.target];
+    way.slice(1).forEach((to, step) => link(way[step], to));
   });
-  const gap = Math.max(
-    34,
-    ...edges.filter((e) => !back.has(e)).map((e) => e.label.length * 7.6 + 20),
-  );
-  const isTall = columns.length * 100 + (columns.length - 1) * gap > room;
-  const width = isTall
-    ? 136
-    : Math.max(
-        100,
-        Math.min(150, (room - (columns.length - 1) * gap) / columns.length),
+  columns.slice(1).forEach((column, index) => {
+    const previous = columns[index];
+    const rank = (id: string) => {
+      const places = (before[id] ?? []).map(
+        (from) => (previous.indexOf(from) + 0.5) / previous.length,
       );
-  columns.forEach((column, i) => {
-    if (!i) return;
-    const rank = (n: DiagramNode) => {
-      const before = links
-        .filter((l) => l[1] === n.id)
-        .map(
-          ([from, , at]) =>
-            (columns[at].findIndex((m) => m.id === from) + 0.5) /
-            columns[at].length,
-        );
-      return before.length
-        ? before.reduce((a, v) => a + v, 0) / before.length
-        : 0.5;
+      if (!places.length) return 0.5;
+      return places.reduce((sum, place) => sum + place, 0) / places.length;
     };
-    column.sort((m, n) => rank(m) - rank(n));
+    const ranks = new Map(column.map((id) => [id, rank(id)]));
+    column.sort((one, other) => ranks.get(one)! - ranks.get(other)!);
   });
-  const most = Math.max(...columns.map((c) => c.length));
-  const at: Record<string, [number, number]> = {};
-  let w: number;
-  let h: number;
+  return { columns, via };
+}
+
+const between = (value: number, lowest: number, highest: number) =>
+  Math.min(highest, Math.max(lowest, value));
+
+function arrange(block: DiagramBlock, room: number): Layout {
+  const { level, back } = findLevels(block);
+  const { columns, via } = findColumns(block, level, back);
+  const most = Math.max(...columns.map((column) => column.length));
+  const labels = block.edges.filter((edge) => !back.has(edge)).map(({ label }) => label.length);
+  const gap = Math.max(34, ...labels.map((length) => length * 7.6 + 20));
+  const gaps = (columns.length - 1) * gap;
+  const isTall = columns.length * 100 + gaps > room;
+
+  const centres: Layout["centres"] = {};
+  const placeAll = (centreOf: (index: number, fromMiddle: number) => Point) =>
+    columns.forEach((column, index) =>
+      column.forEach((id, row) => {
+        centres[id] = centreOf(index, row - (column.length - 1) / 2);
+      }),
+    );
+  let [nodeWidth, width, height] = [0, 0, 0];
   if (isTall) {
-    const side = back.size ? 34 : 0;
-    w = Math.max(room, most * (width + 44) + side);
-    h = columns.length * 90;
-    columns.forEach((c, i) =>
-      c.forEach((n, j) => {
-        at[n.id] = [
-          (w - side) / 2 + (j - (c.length - 1) / 2) * (width + 44),
-          i * 90 + NODE_HEIGHT / 2 + 2,
-        ];
-      }),
-    );
+    nodeWidth = 136;
+    const besides = back.size ? 34 : 0; // for the arrows that lead back
+    width = Math.max(room, most * (nodeWidth + 44) + besides);
+    height = columns.length * 90;
+    placeAll((index, fromMiddle) => [
+      (width - besides) / 2 + fromMiddle * (nodeWidth + 44),
+      index * 90 + HALF_HEIGHT + 2,
+    ]);
   } else {
-    const step = Math.min(
-      width + 90,
-      Math.max(width + gap, (room - width - 2) / Math.max(1, columns.length - 1)),
-    );
-    w = Math.max(room, step * (columns.length - 1) + width + 2);
-    h = most * 78 + (back.size ? 26 : 2);
-    columns.forEach((c, i) =>
-      c.forEach((n, j) => {
-        at[n.id] = [
-          i * step + width / 2 + 1,
-          most * 39 + (j - (c.length - 1) / 2) * 78,
-        ];
-      }),
-    );
+    nodeWidth = between((room - gaps) / columns.length, 100, 150);
+    const widest = (room - nodeWidth - 2) / Math.max(1, columns.length - 1);
+    const step = Math.min(nodeWidth + 90, Math.max(nodeWidth + gap, widest));
+    width = Math.max(room, step * (columns.length - 1) + nodeWidth + 2);
+    height = most * 78 + (back.size ? 26 : 2);
+    placeAll((index, fromMiddle) => [
+      index * step + nodeWidth / 2 + 1,
+      most * 39 + fromMiddle * 78,
+    ]);
   }
-  const within = (v: number, half: number, size: number) =>
-    Math.min(size - half - 2, Math.max(half + 2, v));
-  nodes.forEach((n) => {
-    if (n.moved_x || n.moved_y)
-      at[n.id] = [
-        within(at[n.id][0] + (n.moved_x ?? 0), width / 2, w),
-        within(at[n.id][1] + (n.moved_y ?? 0), NODE_HEIGHT / 2, h),
-      ];
-  });
-  return { at, level, back, via, width, w, h, isTall };
+  for (const { id, moved_x, moved_y } of block.nodes) {
+    if (!moved_x && !moved_y) continue;
+    const [x, y] = centres[id];
+    const [sides, ends] = [nodeWidth / 2 + 2, HALF_HEIGHT + 2];
+    centres[id] = [
+      between(x + moved_x, sides, width - sides),
+      between(y + moved_y, ends, height - ends),
+    ];
+  }
+  return { centres, level, back, via, nodeWidth, width, height, isTall };
 }
 
-function arrow(e: DiagramEdge, p: PlaceResult) {
-  const [ax, ay] = p.at[e.source];
-  const [bx, by] = p.at[e.target];
-  const half = p.width / 2;
-  const low = NODE_HEIGHT / 2;
-  let d: string;
-  let u: number;
-  let v: number;
-  let x: number;
-  let y: number;
-  let lx: number | undefined;
-  let ly: number | undefined;
-  if (p.back.has(e) && p.isTall) {
-    const r = Math.max(ax, bx) + half + 24;
-    [x, y, u, v, lx, ly] = [bx + half, by, -1, 0, r, (ay + by) / 2];
-    d = `M${ax + half} ${ay}C${r + 8} ${ay} ${r + 8} ${by} ${x} ${y}`;
-  } else if (p.back.has(e)) {
-    const q = Math.max(ay, by) + low + 28;
-    [x, y, u, v, lx, ly] = [bx, by + low, 0, -1, (ax + bx) / 2, q];
-    d = `M${ax} ${ay + low}C${ax} ${q} ${bx} ${q} ${x} ${y}`;
-  } else if (p.isTall) {
-    [x, y, u, v] = [bx, by - low, 0, 1];
-    d = `M${ax} ${ay + low}`;
-    let [px, py]: [number, number] = [ax, ay + low];
-    for (const part of [
-      ...(p.via.get(e) ?? []).map((id) => [
-        p.at[id][0],
-        p.at[id][1] - low,
-        p.at[id][1] + low,
-      ]),
-      [x, y, y],
-    ] as [number, number, number][]) {
-      const [qx, qy, end] = part;
-      const m = (py + qy) / 2;
-      if (lx === undefined)
-        [lx, ly] = [px === qx ? px + 30 : px + (qx - px) * 0.72, m + 5];
-      d += `C${px} ${m} ${qx} ${m} ${qx} ${qy}L${qx} ${end}`;
-      [px, py] = [qx, end];
-    }
-  } else {
-    [x, y, u, v] = [bx - half, by, 1, 0];
-    d = `M${ax + half} ${ay}`;
-    let [px, py]: [number, number] = [ax + half, ay];
-    for (const part of [
-      ...(p.via.get(e) ?? []).map((id) => [
-        p.at[id][0] - half,
-        p.at[id][1],
-        p.at[id][0] + half,
-      ]),
-      [x, y, x],
-    ] as [number, number, number][]) {
-      const [qx, qy, end] = part;
-      const m = (px + qx) / 2;
-      if (lx === undefined)
-        [lx, ly] = [m, (py + qy) / 2 - (py === qy ? 8 : -5)];
-      d += `C${m} ${py} ${m} ${qy} ${qx} ${qy}L${end} ${qy}`;
-      [px, py] = [end, qy];
-    }
+/** An arrow: its line, where and in which direction it ends, and where its label goes. */
+type Arrow = { line: string; end: Point; direction: Point; label: Point };
+
+function arrowBack(edge: Edge, layout: Layout): Arrow {
+  const [fromX, fromY] = layout.centres[edge.source];
+  const [toX, toY] = layout.centres[edge.target];
+  if (layout.isTall) {
+    const side = layout.nodeWidth / 2;
+    const besides = Math.max(fromX, toX) + side + 24;
+    const curve = `C${besides + 8} ${fromY} ${besides + 8} ${toY} ${toX + side} ${toY}`;
+    return {
+      line: `M${fromX + side} ${fromY}${curve}`,
+      end: [toX + side, toY],
+      direction: [-1, 0],
+      label: [besides, (fromY + toY) / 2],
+    };
   }
-  const i = Math.max(1, p.level[e.target] * 2 - 1);
-  const head = `M${x - u * 7 - v * 4.5} ${y - v * 7 + u * 4.5}L${x} ${y}L${x - u * 7 + v * 4.5} ${y - v * 7 + u * 4.5}`;
-  return `<path class="e" style="--i:${i}" d="${d}${head}"/>${e.label ? `<text class="l" style="--i:${i}" x="${lx}" y="${ly}">${esc(e.label)}</text>` : ""}`;
+  const below = Math.max(fromY, toY) + HALF_HEIGHT + 28;
+  const curve = `C${fromX} ${below} ${toX} ${below} ${toX} ${toY + HALF_HEIGHT}`;
+  return {
+    line: `M${fromX} ${fromY + HALF_HEIGHT}${curve}`,
+    end: [toX, toY + HALF_HEIGHT],
+    direction: [0, -1],
+    label: [(fromX + toX) / 2, below],
+  };
 }
 
-function box(
-  n: DiagramNode,
-  p: PlaceResult,
-  isNew: boolean,
-  isChosen: boolean,
-) {
-  const [x, y] = p.at[n.id];
-  const w = p.width;
-  const h = NODE_HEIGHT;
-  const l = x - w / 2;
-  const t = y - h / 2;
+function arrowDown(edge: Edge, layout: Layout): Arrow {
+  const [fromX, fromY] = layout.centres[edge.source];
+  const places = [...(layout.via.get(edge) ?? []), edge.target].map((id) => layout.centres[id]);
+  let [x, y]: Point = [fromX, fromY + HALF_HEIGHT];
+  let line = `M${x} ${y}`;
+  const [firstX, firstY] = places[0];
+  const labelX = x === firstX ? x + 30 : x + (firstX - x) * 0.72;
+  const label: Point = [labelX, (y + firstY - HALF_HEIGHT) / 2 + 5];
+  for (const [nextX, nextY] of places) {
+    const top = nextY - HALF_HEIGHT;
+    const middle = (y + top) / 2;
+    line += `L${x} ${y}C${x} ${middle} ${nextX} ${middle} ${nextX} ${top}`;
+    [x, y] = [nextX, nextY + HALF_HEIGHT]; // a long arrow goes on below this place
+  }
+  const [toX, toY] = layout.centres[edge.target];
+  return { line, end: [toX, toY - HALF_HEIGHT], direction: [0, 1], label };
+}
+
+function arrowRight(edge: Edge, layout: Layout): Arrow {
+  const side = layout.nodeWidth / 2;
+  const [fromX, fromY] = layout.centres[edge.source];
+  const places = [...(layout.via.get(edge) ?? []), edge.target].map((id) => layout.centres[id]);
+  let [x, y]: Point = [fromX + side, fromY];
+  let line = `M${x} ${y}`;
+  const [firstX, firstY] = places[0];
+  const labelY = (y + firstY) / 2 + (y === firstY ? -8 : 5);
+  const label: Point = [(x + firstX - side) / 2, labelY];
+  for (const [nextX, nextY] of places) {
+    const left = nextX - side;
+    const middle = (x + left) / 2;
+    line += `L${x} ${y}C${middle} ${y} ${middle} ${nextY} ${left} ${nextY}`;
+    [x, y] = [nextX + side, nextY]; // a long arrow goes on behind this place
+  }
+  const [toX, toY] = layout.centres[edge.target];
+  return { line, end: [toX - side, toY], direction: [1, 0], label };
+}
+
+function drawArrow(edge: Edge, layout: Layout) {
+  const shape = layout.back.has(edge) ? arrowBack : layout.isTall ? arrowDown : arrowRight;
+  const { line, end, direction, label } = shape(edge, layout);
+  const [[x, y], [right, down]] = [end, direction];
+  const corner = (side: 1 | -1) =>
+    `${x - right * 7 + side * down * 4.5} ${y - down * 7 - side * right * 4.5}`;
+  const head = `M${corner(-1)}L${x} ${y}L${corner(1)}`;
+  const place = `--i:${Math.max(1, layout.level[edge.target] * 2 - 1)}`;
+  const text =
+    edge.label &&
+    `<text class="l" style="${place}" x="${label[0]}" y="${label[1]}">${escapeHtml(edge.label)}</text>`;
+  return `<path class="e" style="${place}" d="${line}${head}"/>${text}`;
+}
+
+/** Break a label into at most two lines. */
+function breakLabel(label: string, width: number) {
   const lines: string[] = [];
-  for (const word of n.label.split(/\s+/)) {
-    if (
-      lines.length &&
-      `${lines.at(-1)} ${word}`.length <= w / 8.6
-    )
-      lines[lines.length - 1] += ` ${word}`;
+  for (const word of label.split(/\s+/)) {
+    const longer = `${lines.at(-1)} ${word}`;
+    if (lines.length && longer.length <= width / LETTER_WIDTH) lines[lines.length - 1] = longer;
     else lines.push(word);
   }
-  if (lines.length > 2)
-    lines.splice(1, lines.length, `${lines.slice(1).join(" ").slice(0, 12)}…`);
-  const round = ["start", "end", "user"].includes(n.kind) ? h / 2 : 5;
-  const shape =
-    n.kind === "decision"
-      ? `<path class="s" d="M${l} ${y}L${l + 14} ${t}H${l + w - 14}L${l + w} ${y}L${l + w - 14} ${t + h}H${l + 14}z"/>`
-      : n.kind === "database"
-        ? `<path class="s" d="M${l} ${t + 7}C${l} ${t - 3} ${l + w} ${t - 3} ${l + w} ${t + 7}V${t + h - 7}C${l + w} ${t + h + 3} ${l} ${t + h + 3} ${l} ${t + h - 7}z"/><path class="e" d="M${l} ${t + 7}C${l} ${t + 17} ${l + w} ${t + 17} ${l + w} ${t + 7}"/>`
-        : `<rect class="s" x="${l}" y="${t}" width="${w}" height="${h}" rx="${round}"/>${n.kind === "queue" ? `<path class="e" d="M${l + w - 8} ${t}v${h}M${l + w - 16} ${t}v${h}"/>` : ""}`;
-  const tx = x - (n.kind === "queue" ? 8 : 0);
-  const ty =
-    y + 5 + (n.kind === "database" ? 4 : 0) - (lines.length - 1) * 8.5;
-  return `<g class="node ${esc(n.kind)} ${isNew ? "new" : ""} ${isChosen ? "on" : ""}" style="--i:${p.level[n.id] * 2}" data-node="${esc(n.id)}"><title>${esc(n.label)}</title>${shape}<text>${lines.map((q, j) => `<tspan x="${tx}" y="${ty + j * 17}">${esc(q)}</tspan>`).join("")}</text></g>`;
+  if (lines.length <= 2) return lines;
+  return [lines[0], `${lines.slice(1).join(" ").slice(0, 12)}…`];
 }
 
-/** Draw a flowchart block into an element. */
-export function drawDiagram(
-  b: BlockJson,
-  el: HTMLElement,
-  newNodes: Set<string>,
-  chosen: string | null,
-) {
-  const p = places(b, el.clientWidth - 2);
-  const nodes = b.nodes ?? [];
-  const edges = b.edges ?? [];
-  el.innerHTML = `<svg class="dia" width="${p.w}" height="${p.h}" role="img" aria-label="${esc(b.title ?? "")}: ${esc(nodes.map((n) => n.label).join(", "))}">${edges.map((e) => arrow(e, p)).join("")}${nodes.map((n) => box(n, p, newNodes.has(n.id), chosen === n.id)).join("")}</svg>`;
+function outline(kind: Node["kind"], [x, y]: Point, width: number) {
+  const [left, right] = [x - width / 2, x + width / 2];
+  const [top, bottom] = [y - HALF_HEIGHT, y + HALF_HEIGHT];
+  if (kind === "decision")
+    return `<path class="s" d="M${left} ${y}L${left + 14} ${top}H${right - 14}L${right} ${y}L${right - 14} ${bottom}H${left + 14}z"/>`;
+  if (kind === "database")
+    return (
+      `<path class="s" d="M${left} ${top + 7}C${left} ${top - 3} ${right} ${top - 3} ${right} ${top + 7}V${bottom - 7}C${right} ${bottom + 3} ${left} ${bottom + 3} ${left} ${bottom - 7}z"/>` +
+      `<path class="e" d="M${left} ${top + 7}C${left} ${top + 17} ${right} ${top + 17} ${right} ${top + 7}"/>`
+    );
+  const isRound = kind === "start" || kind === "end" || kind === "user";
+  const stripes =
+    kind === "queue"
+      ? `<path class="e" d="M${right - 8} ${top}v${NODE_HEIGHT}M${right - 16} ${top}v${NODE_HEIGHT}"/>`
+      : "";
+  return `<rect class="s" x="${left}" y="${top}" width="${width}" height="${NODE_HEIGHT}" rx="${isRound ? HALF_HEIGHT : 5}"/>${stripes}`;
 }
 
-/** Draw a line chart into an element. */
-export function drawCurve(b: BlockJson, el: HTMLElement) {
-  const points = b.points ?? [];
-  const w = Math.max(300, el.clientWidth - 2);
-  const h = 240;
-  const left = 50;
-  const right = w - 50;
-  const values = points.map((p) => p.value);
-  const top = Math.max(...values, 0);
-  const low = Math.min(...values, 0);
-  const span = top - low || 1;
-  const x = (i: number) =>
-    points.length > 1 ? left + (i * (right - left)) / (points.length - 1) : w / 2;
-  const y = (v: number) => 34 + (1 - (v - low) / span) * (h - 80);
-  el.innerHTML = `<svg class="dia" width="${w}" height="${h}" role="img" aria-label="${esc(b.title ?? "")}"><path class="curve" d="M${points.map((p, i) => `${x(i)} ${y(p.value)}`).join("L")}"/>${points.map((p, i) => `<circle class="dot ${p.is_marked ? "new" : ""}" cx="${x(i)}" cy="${y(p.value)}" r="${p.is_marked ? 7 : 4}"/><text x="${x(i)}" y="${y(p.value) - 14}">${esc(amount(p.value))}</text><text class="l" x="${x(i)}" y="${h - 8}">${esc(p.label)}</text>`).join("")}</svg>`;
+function drawNode({ id, label, kind }: Node, layout: Layout, isNew: boolean) {
+  const [x, y] = layout.centres[id];
+  const lines = breakLabel(label, layout.nodeWidth);
+  const textX = kind === "queue" ? x - 8 : x;
+  const firstY = y + (kind === "database" ? 9 : 5) - (lines.length - 1) * 8.5;
+  const text = lines.map(
+    (words, index) =>
+      `<tspan x="${textX}" y="${firstY + index * 17}">${escapeHtml(words)}</tspan>`,
+  );
+  return (
+    `<g class="node ${kind}${isNew ? " new" : ""}" style="--i:${layout.level[id] * 2}" data-node="${escapeHtml(id)}">` +
+    `<title>${escapeHtml(label)}</title>${outline(kind, [x, y], layout.nodeWidth)}<text>${text.join("")}</text></g>`
+  );
+}
+
+/** Draw a diagram as SVG. Boxes that the old one did not have are marked. */
+export function drawDiagram(block: DiagramBlock, old: DiagramBlock | null, room: number) {
+  const layout = arrange(block, room - 2);
+  const isNew = ({ id, label }: Node) =>
+    old !== null && !old.nodes.some((node) => node.id === id && node.label === label);
+  const names = block.nodes.map((node) => node.label).join(", ");
+  return (
+    `<svg class="dia" width="${layout.width}" height="${layout.height}" role="img" aria-label="${escapeHtml(`${block.title}: ${names}`)}">` +
+    block.edges.map((edge) => drawArrow(edge, layout)).join("") +
+    block.nodes.map((node) => drawNode(node, layout, isNew(node))).join("") +
+    "</svg>"
+  );
 }

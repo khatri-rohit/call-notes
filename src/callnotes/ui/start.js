@@ -101,11 +101,8 @@ function drawHits() {
 function drawHint() {
     const h = $(".hint");
     if (!h || !s.start) return;
-    h.textContent = s.start.ready || s.start.hint;
-    h.classList.toggle(
-        "problem",
-        s.start.is_ready_problem || s.start.is_problem,
-    );
+    h.textContent = s.start.ready;
+    h.classList.toggle("problem", s.start.is_problem);
 }
 
 function drawPast() {

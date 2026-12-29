@@ -15,7 +15,6 @@ from callnotes import llm
 from callnotes.config import Settings
 from callnotes.edit import next_note_id
 from callnotes.models import (
-    CallNotesError,
     Content,
     Decision,
     Lines,
@@ -27,8 +26,8 @@ from callnotes.models import (
     Quote,
     Task,
     make_task,
-    quote_from,
 )
+from callnotes.replies import BadReply, items, quote_of, read_lists, same_words, text_of
 
 EARLIER_LINES = 4  # sent again for context
 # Most that goes into one request, so that a local model can read it all and the reply fits.
@@ -94,10 +93,6 @@ SCHEMA = {
     },
     "required": ["title", "new", "changed", "answered"],
 }
-
-
-class BadReply(CallNotesError):
-    """The model did not reply in the form it was asked for."""
 
 
 @dataclass(frozen=True)
@@ -230,62 +225,40 @@ def apply_reply(notes: Notes, lines: Lines, reply: str) -> Update:
     A reply in the wrong form is refused. Within a good one, only the parts that make sense
     are used: one bad item must not cost the others.
     """
-    data = _parse(reply)
+    lists = read_lists(reply, "answered", "changed", "new")
     current = {note.id: note for note in notes}
-    for item in _items(data, "answered"):
-        note = current.get(NoteId(_text(item, "id")))
+    for item in items(lists["answered"]):
+        note = current.get(NoteId(text_of(item, "id")))
         if note and isinstance(note.content, Question) and not note.is_mine:
             answered = replace(note.content, is_answered=True)
-            current[note.id] = _with_quote(replace(note, content=answered), _quote(item, lines))
-    for item in _items(data, "changed"):
-        note = current.get(NoteId(_text(item, "id")))
+            current[note.id] = _with_quote(
+                replace(note, content=answered), quote_of(item, lines)
+            )
+    for item in items(lists["changed"]):
+        note = current.get(NoteId(text_of(item, "id")))
         if note and not note.is_mine:
             content = _changed(note.content, item)
             if content != note.content:
                 changed = replace(note, content=content)
-                current[note.id] = _with_quote(changed, _quote(item, lines))
-    known = {_same(note.content) for note in current.values()}
+                current[note.id] = _with_quote(changed, quote_of(item, lines))
+    known = {same_words(note) for note in current.values()}
     used = list(current)
-    for item in _items(data, "new"):
-        text = _text(item, "text")
-        content = _content(item, text)
-        if not text or _same(content) in known:
+    for item in items(lists["new"]):
+        text = text_of(item, "text")
+        note = Note(next_note_id(used), _content(item, text))
+        if not text or same_words(note) in known:
             continue
-        known.add(_same(content))
-        new_id = next_note_id(used)
-        used.append(new_id)
-        current[new_id] = _with_quote(Note(new_id, content), _quote(item, lines))
-    return Update(_text(data, "title")[:80], tuple(current.values()))
-
-
-def _parse(reply: str) -> dict[str, Any]:
-    """Read the JSON object in a reply, ignoring any remark or code fence around it."""
-    try:
-        data = llm.extract_json(reply)
-    except ValueError as e:
-        raise BadReply("The summary model did not reply with valid JSON.") from e
-    lists = [data[name] for name in ("new", "changed", "answered") if name in data]
-    if not lists or not all(isinstance(value, list) for value in lists):
-        raise BadReply("The summary model did not reply in the form it was asked for.")
-    return dict(data)
-
-
-def _items(data: dict[str, Any], name: str) -> list[dict[str, Any]]:
-    """Return the objects in one of the reply's lists. The list may be missing."""
-    return [item for item in data.get(name, []) if isinstance(item, dict)]
-
-
-def _text(item: dict[str, Any], name: str) -> str:
-    """Return a field as clean text, or "" if it is missing."""
-    value = item.get(name)
-    return " ".join(str(value).split()) if value is not None else ""
+        known.add(same_words(note))
+        used.append(note.id)
+        current[note.id] = _with_quote(note, quote_of(item, lines))
+    return Update(text_of(llm.extract_json(reply), "title")[:80], tuple(current.values()))
 
 
 def _content(item: dict[str, Any], text: str) -> Content:
     """Read what an item says. An unknown kind becomes a point, so its text is kept."""
-    match _text(item, "kind").lower():
+    match text_of(item, "kind").lower():
         case Task.kind:
-            task = make_task(_text(item, "owner"), text, _text(item, "deadline"))
+            task = make_task(text_of(item, "owner"), text, text_of(item, "deadline"))
             return replace(task, done=item.get("done") is True)
         case Decision.kind:
             return Decision(text)
@@ -300,7 +273,7 @@ def _changed(old: Content, item: dict[str, Any]) -> Content:
     item = {name: value for name, value in item.items() if value not in ("", None)}
     if isinstance(old, Task):
         item = {"owner": old.owner, "deadline": old.deadline} | item
-    new = _content({"kind": old.kind} | item, _text(item, "text") or old.text)
+    new = _content({"kind": old.kind} | item, text_of(item, "text") or old.text)
     if isinstance(old, Task) and isinstance(new, Task):
         moved = old.deadline != new.deadline
         earlier = old.deadline if moved else old.earlier_deadline
@@ -309,19 +282,6 @@ def _changed(old: Content, item: dict[str, Any]) -> Content:
     if isinstance(old, Question) and isinstance(new, Question):
         return replace(new, is_answered=old.is_answered)
     return new
-
-
-def _same(content: Content) -> tuple[str, str]:
-    """Return what two notes share when one repeats the other."""
-    return content.kind, content.text.casefold().rstrip(".?!")
-
-
-def _quote(item: dict[str, Any], lines: Lines) -> Quote | None:
-    """Find an item's words in the line it names. None means they are not there."""
-    number = _text(item, "line").strip("[]")
-    if not number.isdecimal() or not 1 <= int(number) <= len(lines):
-        return None
-    return quote_from(lines[int(number) - 1], _text(item, "quote"))
 
 
 def _with_quote(note: Note, quote: Quote | None) -> Note:

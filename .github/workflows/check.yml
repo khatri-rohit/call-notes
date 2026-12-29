@@ -16,12 +16,12 @@ jobs:
             - run: uv run ruff check
             - run: uv run mypy
             - run: uv run pytest -q
-            - run: uv run python -m callnotes.contract
+            - run: uv run python -m callnotes.typescript
             - uses: actions/setup-node@v4
               with:
                   node-version: "22"
                   cache: npm
                   cache-dependency-path: web/package-lock.json
-            - run: npm ci && npm run build
+            - run: npm ci && npm run check && npm run build
               working-directory: web
-            - run: git diff --exit-code -- src/callnotes/web web/src/contract.ts src/callnotes/ui/contract.ts
+            - run: git diff --exit-code -- src/callnotes/web web/src/contract.ts

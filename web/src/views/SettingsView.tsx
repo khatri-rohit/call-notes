@@ -1,147 +1,58 @@
-import { useEffect } from "react";
-import { useApp } from "../context/AppContext";
-import { api } from "../lib/api";
-import { keyValue, settingsValues } from "../lib/settings";
-import type { SettingsJson } from "../vite-env.d";
+import { Choice, Field, NotesModel, SettingsForm, SpeechFields } from "../components/Fields";
+import type { SettingsPage } from "../contract";
 
-function leavesFromDom(c: SettingsJson) {
-  const provider =
-    (document.getElementById("SUMMARY_PROVIDER") as HTMLSelectElement | null)
-      ?.value || String(c.summary_provider ?? "");
-  const model =
-    (document.getElementById("SUMMARY_MODEL") as HTMLInputElement | null)?.value ||
-    String(c.summary_model ?? "");
-  const url =
-    (document.getElementById("SUMMARY_URL") as HTMLInputElement | null)?.value ||
-    String(c.summary_url ?? "");
-  if (provider === "none") return "Nothing leaves this PC.";
-  const cloud =
-    (provider === "ollama" && model.endsWith("cloud")) ||
-    !/localhost|127\.0\.0\.1/.test(url);
-  return cloud
-    ? "The words, never the sound, go to your notes provider."
-    : "Nothing leaves this PC.";
-}
+const KEEP_AUDIO = { yes: "Yes, so notes can be redone", no: "No, delete it after notes" };
 
-export function SettingsView() {
-  const { state, patch, toast } = useApp();
-  const c = state.settings;
-  if (!c) return <p className="soft">Settings could not be loaded.</p>;
-
-  const locked = (name: string) => c.locked?.includes(name) ?? false;
-
-  const saveNow = async () => {
-    const a = await api("save_settings", toast, settingsValues(), keyValue());
-    if (!a) return;
-    patch({ settings: a as SettingsJson });
-    if (a.applied === "next") toast("Saved. This call keeps the old settings.");
-  };
-
-  useEffect(() => {
-    const onChange = (e: Event) => {
-      const t = e.target as HTMLElement;
-      if (
-        t.id === "SUMMARY_PROVIDER" ||
-        t.id === "SUMMARY_URL" ||
-        t.id === "SUMMARY_MODEL"
-      ) {
-        const el = document.getElementById("leaves");
-        if (el) el.textContent = leavesFromDom(c);
-      }
-      if (t.closest("#prefs")) void saveNow();
-    };
-    document.addEventListener("change", onChange);
-    return () => document.removeEventListener("change", onChange);
-  });
-
-  return (
-    <>
-      <h1>Settings</h1>
-      <form className="form" id="prefs">
-        <h2>You</h2>
-        <label>
-          Your name
-          <input id="YOUR_NAME" defaultValue={String(c.your_name ?? "")} disabled={locked("YOUR_NAME")} />
-        </label>
-        <label>
-          Language of the notes
-          <input
-            id="SUMMARY_LANGUAGE"
-            defaultValue={String(c.summary_language ?? "")}
-            disabled={locked("SUMMARY_LANGUAGE")}
-          />
-        </label>
-        <label>
-          Words that are often misheard, separated by commas
-          <input id="VOCABULARY" defaultValue={String(c.vocabulary ?? "")} disabled={locked("VOCABULARY")} />
-        </label>
-        <h2>Notes</h2>
-        <label>
-          Who writes them
-          <select id="SUMMARY_PROVIDER" disabled={locked("SUMMARY_PROVIDER")} defaultValue={String(c.summary_provider ?? "")}>
-            <option value="ollama">Ollama on this PC</option>
-            <option value="openai">A provider with an API key</option>
-            <option value="none">Nobody for now</option>
-          </select>
-        </label>
-        <label>
-          Address
-          <input id="SUMMARY_URL" defaultValue={String(c.summary_url ?? "")} disabled={locked("SUMMARY_URL")} />
-        </label>
-        <label>
-          Model
-          <input id="SUMMARY_MODEL" defaultValue={String(c.summary_model ?? "")} disabled={locked("SUMMARY_MODEL")} />
-        </label>
-        <label>
-          API key
-          <input
-            id="SUMMARY_API_KEY"
-            type="password"
-            autoComplete="off"
-            placeholder={c.has_api_key ? "Already saved" : ""}
-            disabled={locked("SUMMARY_API_KEY")}
-          />
-        </label>
-        <p className="soft" id="leaves">
-          {leavesFromDom(c)}
-        </p>
-        <p>
-          <button type="button" id="test-notes" className="quiet">
-            Test
-          </button>{" "}
-          <span className="soft" id="test-out" />
-        </p>
-        <h2>Speech</h2>
-        <label>
-          Spoken language, such as en or hi. Blank = detect
-          <input id="LANGUAGE" defaultValue={String(c.language ?? "")} disabled={locked("LANGUAGE")} />
-        </label>
-        <label>
-          Use
-          <select id="SPEECH_DEVICE" disabled={locked("SPEECH_DEVICE")} defaultValue={String(c.speech_device ?? "")}>
-            <option value="cuda">Graphics card (faster)</option>
-            <option value="cpu">Processor (works anywhere)</option>
-          </select>
-        </label>
-        <p className="soft">
-          {c.speech_ready ? "Docker is running." : "Start Docker Desktop for speech to text."}
-        </p>
-        <h2>Recordings</h2>
-        <label>
-          Keep the audio
-          <select id="KEEP_AUDIO" disabled={locked("KEEP_AUDIO")} defaultValue={String(c.keep_audio ?? "")}>
-            <option value="yes">Yes, so notes can be redone</option>
-            <option value="no">No, delete it after notes</option>
-          </select>
-        </label>
-        <label>
-          Where files are
-          <input id="DATA_DIR" defaultValue={String(c.data_dir ?? "")} disabled={locked("DATA_DIR")} />
-        </label>
-        {c.in_call ? (
-          <p className="soft">A change applies to the next call.</p>
-        ) : null}
-      </form>
-    </>
-  );
-}
+export const SettingsView = ({ settings }: { settings: SettingsPage }) => (
+  <div className="wrap">
+    <h1>Settings</h1>
+    <SettingsForm>
+      <h2>You</h2>
+      <Field
+        name="YOUR_NAME"
+        label="Your name"
+        value={settings.your_name}
+        settings={settings}
+      />
+      <Field
+        name="SUMMARY_LANGUAGE"
+        label="Language of the notes"
+        value={settings.summary_language}
+        settings={settings}
+      />
+      <Field
+        name="VOCABULARY"
+        label="Words that are often misheard, separated by commas"
+        value={settings.vocabulary}
+        settings={settings}
+      />
+      <h2>Notes</h2>
+      <NotesModel settings={settings} />
+      <h2>Speech</h2>
+      <SpeechFields settings={settings} />
+      <p className="soft">
+        {settings.speech_ready
+          ? "Docker is running."
+          : "Start Docker Desktop for speech to text."}
+      </p>
+      <h2>Recordings</h2>
+      <Choice
+        name="KEEP_AUDIO"
+        label="Keep the audio"
+        value={settings.keep_audio}
+        options={KEEP_AUDIO}
+        settings={settings}
+      />
+      <Field
+        name="DATA_DIR"
+        label="Where files are"
+        value={settings.data_dir}
+        settings={settings}
+      />
+      <p className="soft">
+        Another folder is used from the next call. Files that exist are not moved.
+      </p>
+      {settings.in_call && <p className="soft">A change applies to the next call.</p>}
+    </SettingsForm>
+  </div>
+);

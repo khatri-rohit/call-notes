@@ -1,81 +1,71 @@
-import type { StartJson } from "../vite-env.d";
+import { choose, type Part } from "../actions/start";
+import type { StartPage } from "../contract";
 
 const BROWSERS = /^(arc|brave|chrome|firefox|msedge|opera|vivaldi)$/i;
 
-function appName(name: string) {
-  return name
-    ? BROWSERS.test(name)
-      ? `${name} (every open tab)`
-      : name
-    : "any app (all sound)";
-}
+const appName = (name: string) =>
+  BROWSERS.test(name) ? `${name} (every open tab)` : name || "any app (all sound)";
 
-function pickApp(c: StartJson) {
-  return (
-    <select id="app" aria-label="App to record" defaultValue={c.app}>
-      {c.apps.map((a) => (
-        <option key={a} value={a}>
-          {appName(a)}
-        </option>
-      ))}
-      <option value="">{appName("")}</option>
-    </select>
-  );
-}
+type Option = { value: string; text: string };
 
-function pickDevice(part: "speaker" | "microphone", label: string, c: StartJson) {
-  const follows = c[`follows_${part}` as const];
-  const standard = c[`default_${part}` as const];
-  const list = c[`${part}s` as const] as string[];
-  const current = c[part];
-  const value = follows ? "" : current;
-  return (
-    <select id={part} aria-label={label} defaultValue={value}>
-      {standard ? (
-        <option value="">{`${standard}, same as Windows`}</option>
-      ) : null}
-      {list.map((d) => (
-        <option key={d} value={d}>
-          {d}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-export function StartSentence({
-  prefix,
-  start,
+function Choice({
+  part,
+  label,
+  value,
+  options,
 }: {
-  prefix: string;
-  start: StartJson;
+  part: Part;
+  label: string;
+  value: string;
+  options: Option[];
 }) {
+  return (
+    <select
+      id={part}
+      aria-label={label}
+      value={value}
+      onChange={(event) => void choose(part, event.currentTarget.value)}
+    >
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.text}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The devices, with the one that Windows uses first. */
+function deviceOptions(names: string[], standard: string): Option[] {
+  const options = names.map((name) => ({ value: name, text: name }));
+  return standard ? [{ value: "", text: `${standard}, same as Windows` }, ...options] : options;
+}
+
+/** What is recorded, as one sentence whose parts can be changed. */
+export function StartSentence({ prefix, start }: { prefix: string; start: StartPage }) {
+  const apps = [...start.apps, ""].map((name) => ({ value: name, text: appName(name) }));
   return (
     <p className="ask">
-      {prefix}{" "}
-      {pickApp(start)}
-      {start.app ? null : <> through my {pickDevice("speaker", "Speaker", start)}</>} with my{" "}
-      {pickDevice("microphone", "Microphone", start)}
+      {prefix} <Choice part="app" label="App to record" value={start.app} options={apps} />
+      {!start.app && (
+        <>
+          {" "}
+          through my{" "}
+          <Choice
+            part="speaker"
+            label="Speaker"
+            value={start.follows_speaker ? "" : start.speaker}
+            options={deviceOptions(start.speakers, start.default_speaker)}
+          />
+        </>
+      )}{" "}
+      with my{" "}
+      <Choice
+        part="microphone"
+        label="Microphone"
+        value={start.follows_microphone ? "" : start.microphone}
+        options={deviceOptions(start.microphones, start.default_microphone)}
+      />
     </p>
-  );
-}
-
-export function UsingPanel({
-  start,
-  trouble,
-}: {
-  start: StartJson;
-  trouble: string;
-}) {
-  return (
-    <div id="now">
-      <div className="wrap">
-        <StartSentence prefix="Recording" start={start} />
-        <p className="soft">
-          {trouble ||
-            "Changes apply at once, and the call keeps recording."}
-        </p>
-      </div>
-    </div>
   );
 }

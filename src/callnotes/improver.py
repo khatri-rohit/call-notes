@@ -10,12 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 from callnotes import log, pipeline, report
 from callnotes.config import Settings
-from callnotes.models import CallNotesError, PageId, Speaker
+from callnotes.contract import AnyPage, Event, ImprovedEvent, ProgressEvent
+from callnotes.models import CallNotesError, NoteId, PageId, Speaker
 from callnotes.store import Store
-from callnotes.view import Data
 
-OnEvent = Callable[[Data], None]
-Describe = Callable[[PageId], Data]
+OnEvent = Callable[[Event], None]
+Describe = Callable[[PageId], AnyPage | None]
 
 
 class Improver:
@@ -55,24 +55,24 @@ class Improver:
                 return
             self._running.add(page)
         try:
-            self._passes.submit(self.run, page, app)
+            # A pass keeps the settings of now, also when it has to wait for its turn.
+            self._passes.submit(self.run, page, app, self._settings)
         except RuntimeError:  # the improver was closed
             with self._lock:
                 self._running.discard(page)
             raise
 
-    def run(self, page: PageId, app: str = "") -> None:
+    def run(self, page: PageId, app: str, settings: Settings) -> None:
         """Make transcript and notes from the full recording, and tell the window."""
+        store = Store(settings)
 
         def show(event: pipeline.Event) -> None:
             """Say how far it is."""
-            self._emit({"type": "progress", "id": page, "text": pipeline.stage_text(event)})
+            self._emit(ProgressEvent(page, pipeline.stage_text(event)))
 
         problem = ""
         summary = ""
-        changed: list[str] = []
-        settings = self._settings
-        store = self._store
+        changed: list[NoteId] = []
         try:
             folder = store.folder(page)
             before = store.load(page).notes if store.has_page(page) else ()
@@ -95,16 +95,7 @@ class Improver:
         finally:
             with self._lock:
                 self._running.discard(page)
-        self._emit(
-            {
-                "type": "improved",
-                "id": page,
-                "problem": problem,
-                "pass": summary,
-                "changed": changed,
-            }
-            | self._describe(page)
-        )
+        self._emit(ImprovedEvent(page, problem, summary, changed, self._describe(page)))
 
     def use(self, settings: Settings) -> None:
         """Use these from the next pass. A running pass keeps the ones it started with."""

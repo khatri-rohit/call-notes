@@ -19,6 +19,7 @@ from callnotes.models import (
     Task,
     Utterance,
 )
+from callnotes.replies import BadReply
 from callnotes.review import check_notes, tidy_notes
 
 ME, THEM = Speaker.ME, Speaker.THEM
@@ -70,8 +71,6 @@ def test_a_note_that_says_the_opposite_is_corrected_with_its_proof(
         [{"checks": [WRONG | PROOF | {"verdict": "unclear"}]}],
         [{"checks": [WRONG | PROOF | {"line": 9}]}],
         [{"checks": [WRONG | PROOF]}, {"checks": [WRONG | PROOF | {"verdict": "same"}]}],
-        ["Sorry."],
-        [{"checks": None}],
     ],
 )
 def test_a_note_stays_when_the_model_is_not_sure(
@@ -80,6 +79,16 @@ def test_a_note_stays_when_the_model_is_not_sure(
     """Changing a right note is worse than keeping a doubtful one."""
     replies(monkeypatch, *answers)
     assert check_notes(settings, (KEPT,), LINES) == (KEPT,)
+
+
+@pytest.mark.parametrize("answer", ["Sorry.", {"checks": None}, {"notes": []}])
+def test_a_reply_that_cannot_be_used_is_one_clear_error(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, answer: Any
+) -> None:
+    """The callers then keep the notes as they were."""
+    replies(monkeypatch, answer)
+    with pytest.raises(BadReply):
+        check_notes(settings, (KEPT,), LINES)
 
 
 def test_what_the_user_wrote_is_never_checked(
@@ -132,3 +141,13 @@ def test_a_corrected_note_does_not_repeat_another(
     replies(monkeypatch, *[{"checks": [WRONG | PROOF]}] * 2)
     right = Note(NoteId("i2"), Point("Extra columns are deleted."))
     assert check_notes(settings, (KEPT, right), LINES) == (right,)
+
+
+def test_strange_values_in_a_reply_change_nothing(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model can put anything into a list."""
+    notes = (point(1, "One"), point(2, "Two"))
+    joined = [{"ids": 5, "text": "x"}, {"ids": [{}, None], "text": "x"}, "i1"]
+    replies(monkeypatch, {"joined": joined, "dropped": [{}, 7, None]})
+    assert tidy_notes(settings, notes) == notes

@@ -12,13 +12,13 @@ function locked(name) {
 
 function field(name, label, value, extra = "") {
     const freeze = locked(name);
-    return `<label>${esc(label)}${freeze ? ' <span class="soft">Set in .env</span>' : ""}
+    return `<label>${esc(label)}${freeze ? ' <span class="soft">Set by an environment variable</span>' : ""}
     <input id="${esc(name)}" value="${esc(value)}" ${freeze ? "disabled" : ""} ${extra}></label>`;
 }
 
 function dropdown(name, label, value, options) {
     const freeze = locked(name);
-    return `<label>${esc(label)}${freeze ? ' <span class="soft">Set in .env</span>' : ""}
+    return `<label>${esc(label)}${freeze ? ' <span class="soft">Set by an environment variable</span>' : ""}
     <select id="${esc(name)}" ${freeze ? "disabled" : ""}>${options
         .map(([v, t]) => option(v, t, v === value))
         .join("")}</select></label>`;
@@ -37,13 +37,15 @@ const SETTINGS = [
     "DATA_DIR",
 ];
 
-/* Only what this page shows and may change. The first start shows a few at a time, and a
-   blank for each of the others would replace what is saved. */
-function settingsValues() {
-    const shown = SETTINGS.map((id) => $(`#${id}`)).filter(
-        (el) => el && !el.disabled,
+/* What to save: the one field that changed, or all that this step of the first start shows.
+   Saving more would fix values that the user never chose. */
+function settingsValues(only) {
+    const shown = only ? [only] : SETTINGS.map((id) => $(`#${id}`));
+    return Object.fromEntries(
+        shown
+            .filter((el) => el && !el.disabled && SETTINGS.includes(el.id))
+            .map((el) => [el.id, el.value]),
     );
-    return Object.fromEntries(shown.map((el) => [el.id, el.value]));
 }
 
 /* Blank means "leave the saved key alone", because the field never shows it. */
@@ -51,11 +53,10 @@ function keyValue() {
     return $("#SUMMARY_API_KEY")?.value || null;
 }
 
-async function saveNow() {
-    const key = keyValue();
-    const a = await api("save_settings", settingsValues(), key);
+async function saveNow(only) {
+    const a = await api("save_settings", settingsValues(only), keyValue());
     if (!a) return null;
-    s.settings = a;
+    s.settings = a.settings;
     if (a.applied === "next") toast("Saved. This call keeps the old settings.");
     return a;
 }
@@ -151,6 +152,7 @@ function drawSettings() {
         ["no", "No, delete it after notes"],
     ])}
     ${field("DATA_DIR", "Where files are", c.data_dir)}
+    <p class="soft">Another folder is used from the next call. Files that exist are not moved.</p>
     ${c.in_call ? '<p class="soft">A change applies to the next call.</p>' : ""}
     </form>`;
 }
@@ -185,5 +187,10 @@ addEventListener("change", (e) => {
         const el = $("#leaves");
         if (el && s.settings) el.textContent = leavesPc(s.settings);
     }
-    if (e.target.closest("#prefs")) saveNow();
+    if (e.target.closest("#prefs")) saveNow(e.target);
+});
+/* Enter in a form would load the page again. In the first start it means Next. */
+addEventListener("submit", (e) => {
+    e.preventDefault();
+    $("#setup-next")?.click();
 });

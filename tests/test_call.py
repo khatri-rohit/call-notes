@@ -14,10 +14,10 @@ from test_audio import HEADSET, Devices, pretend_devices
 
 from callnotes import apps, cli, live, pipeline, session, sources, storage, wav
 from callnotes.config import Settings, load_settings
+from callnotes.contract import Data
 from callnotes.models import CallNotesError, PageId, Speaker
 from callnotes.session import Idle, Picked
 from callnotes.store import Store
-from callnotes.view import Data
 from callnotes.window import Api
 
 CLIQ = Picked("Cliq", "", "Headset")

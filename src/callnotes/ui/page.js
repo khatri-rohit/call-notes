@@ -187,11 +187,10 @@ function hearAsked(event) {
     if (s.line.kind !== "asking") return;
     const { target, old } = s.line;
     s.line = READY;
-    if (event.error) {
+    if (event.type === "ask_failed") {
         toast(event.error, 7000);
         return drawLine();
     }
-    if (!event.page) return drawLine();
     s.draft = "";
     s.changed = event.changed
         ? { id: event.changed, old: target ? old : null }

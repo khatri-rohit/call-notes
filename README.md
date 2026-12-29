@@ -74,8 +74,8 @@ uv run callnotes-app
 ```
 
 The first time, the window asks your name, who writes the notes, and whether speech is ready.
-Later, **Settings** is at the top. If you make a `.env` file, as
-[Settings](#settings) explains, its values win and the window cannot change them.
+Later, **Settings** is at the top. What you change there
+wins over a `.env` file, so the window alone is enough.
 
 Choose the app and your microphone in the sentence, then press **Start**. Open tasks from every
 call sit on this page. Search finds the sentence, not the names of JSON fields.
@@ -105,8 +105,8 @@ Ctrl + Alt + N opens the window. Ctrl + Alt + M marks during a call. To quit, cl
 the right mouse button. A recording starts only when you say so.
 
 New users without a `.env` keep files in `%LOCALAPPDATA%\call-notes`. The window saves settings in
-`%APPDATA%\call-notes`. An API key goes to Windows Credential Manager, never into that file. `.env`
-still wins, so developers keep what they have.
+`%APPDATA%\call-notes`. An API key goes to Windows Credential Manager, never into that file. If
+there is a `.env`, it gives the values that you did not change in the window.
 
 To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.exe` in this folder.
 
@@ -239,8 +239,8 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 
 ## Settings
 
-Most settings are in the window. All of them can be set in a file called `.env`, which you make
-with `cp .env.example .env`. It is not in Git, so your own values stay private. Any line you
+Most settings are in the window, and what you change there wins. All of them can get a first value
+in a file called `.env`, which you make with `cp .env.example .env`. It is not in Git, so your own values stay private. Any line you
 leave out uses the default from [.env.example](.env.example). Mistakes are reported before
 a recording starts.
 
@@ -261,7 +261,7 @@ a recording starts.
 | `SUMMARY_PROVIDER`      | `ollama`, or `openai` for any OpenAI-compatible provider                                |
 | `SUMMARY_URL`           | Address of the provider                                                                 |
 | `SUMMARY_MODEL`         | Model that writes the notes                                                             |
-| `SUMMARY_API_KEY`       | Secret key for a cloud provider. Keep it in `.env` only                                 |
+| `SUMMARY_API_KEY`       | Secret key for a cloud provider. The window keeps it in Windows Credential Manager      |
 | `SUMMARY_LANGUAGE`      | Language the notes are written in                                                       |
 | `YOUR_NAME`             | Your name on calls, so tasks given to you by name count as yours                        |
 

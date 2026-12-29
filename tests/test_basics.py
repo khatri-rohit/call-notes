@@ -10,7 +10,7 @@ from callnotes import apps, wav
 from callnotes.apps import App, follow_sound, match_app
 from callnotes.audio import missing_samples
 from callnotes.cli import build_parser
-from callnotes.config import load_settings, needs_setup, save_profile
+from callnotes.config import load_settings, locked_names, needs_setup, save_profile
 from callnotes.models import CallNotesError, Speaker, Utterance
 from callnotes.report import format_transcript
 from callnotes.sources import AudioDevice, match_name
@@ -88,16 +88,27 @@ def test_notes_can_be_turned_off(tmp_path: Path) -> None:
     assert not settings.uses_notes and not settings.uses_cloud_summary
 
 
-def test_profile_beats_defaults_and_env_beats_profile(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The window writes the profile; .env still wins for developers."""
-    roam = tmp_path / "roam"
-    env = {"APPDATA": str(roam), "CALLNOTES_DATA_DIR": str(tmp_path)}
-    save_profile({"YOUR_NAME": "Priya"}, root=tmp_path, environment=env)
-    assert load_settings(tmp_path, env).your_name == "Priya"
-    (tmp_path / ".env").write_text("YOUR_NAME=Sam\n", encoding="utf-8")
+def test_what_was_changed_in_the_window_wins(tmp_path: Path) -> None:
+    """.env gives the values to begin with, and only a variable of this run is stronger."""
+    env = {"APPDATA": str(tmp_path / "roam"), "CALLNOTES_DATA_DIR": str(tmp_path)}
+    (tmp_path / ".env").write_text("YOUR_NAME=Sam\nLANGUAGE=hi\n", encoding="utf-8")
     assert load_settings(tmp_path, env).your_name == "Sam"
+    save_profile({"YOUR_NAME": "Priya"}, root=tmp_path, environment=env)
+    settings = load_settings(tmp_path, env)
+    assert (settings.your_name, settings.language) == ("Priya", "hi")
+    fixed = env | {"CALLNOTES_YOUR_NAME": "Asha"}
+    assert load_settings(tmp_path, fixed).your_name == "Asha"
+    assert locked_names(fixed) == {"DATA_DIR", "YOUR_NAME"}
+    assert not needs_setup(tmp_path, env)
+
+
+def test_settings_still_work_when_env_is_deleted(tmp_path: Path) -> None:
+    """The window alone must be enough."""
+    env = {"APPDATA": str(tmp_path / "roam"), "LOCALAPPDATA": str(tmp_path / "local")}
+    (tmp_path / ".env").write_text("SUMMARY_MODEL=old\n", encoding="utf-8")
+    save_profile({"SUMMARY_MODEL": "new"}, root=tmp_path, environment=env)
+    (tmp_path / ".env").unlink()
+    assert load_settings(tmp_path, env).summary_model == "new"
     assert not needs_setup(tmp_path, env)
 
 

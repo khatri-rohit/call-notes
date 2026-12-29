@@ -263,6 +263,7 @@ function receive(event) {
             if (isLive()) drawCaption();
             return;
         case "asked":
+        case "ask_failed":
             return hearAsked(event);
         case "trouble":
             return showTrouble(event);
@@ -287,7 +288,7 @@ function receive(event) {
                     `${$("#toast").textContent} ${event.problem}`.trim(),
                     9000,
                 );
-            if (event.pass) s.pass = event.pass;
+            if (event.summary) s.pass = event.summary;
             if (event.changed) s.passIds = event.changed;
             if (
                 isOpen &&

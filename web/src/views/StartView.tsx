@@ -1,155 +1,116 @@
-import { useEffect, useRef } from "react";
-import { useApp } from "../context/AppContext";
-import { api } from "../lib/api";
-import { highlight } from "../lib/utils";
+import { useEffect } from "react";
+import { followCall, startCall } from "../actions/call";
+import { loadStart, loadTasks, openPageById, search, tickTask } from "../actions/start";
+import { Marked } from "../components/Marked";
 import { StartSentence } from "../components/StartSentence";
-import type { OpenTask } from "../contract";
+import type { ListedTask, StartPage } from "../contract";
+import { markWords } from "../lib/utils";
+import { useAppState } from "../state";
 
-function TaskItem({ t }: { t: OpenTask }) {
+const LOOK_AGAIN_MS = 4000;
+
+export function StartView() {
+  const { start, call } = useAppState();
   return (
-    <li className="it" data-task={t.page} data-n={t.note}>
-      <button
-        type="button"
-        role="checkbox"
-        aria-checked="false"
-        aria-label={`Done: ${t.text}`}
-      />
-      <div>
-        <span className="tx">{t.text}</span>
-        {t.deadline ? (
-          <>
-            {" "}
-            <span className="when">{t.deadline}</span>
-          </>
-        ) : null}{" "}
-        <span className="soft">
-          {t.heading}, {t.day}
-        </span>
-      </div>
-    </li>
+    <div className="wrap">
+      {call && <RunningCall />}
+      {!call && start && <StartCall start={start} />}
+      {!call && !start && (
+        <p className="soft">Windows did not say what can be recorded. Start the app again.</p>
+      )}
+      <Tasks />
+      <Search />
+    </div>
   );
 }
 
-export function StartView() {
-  const { state, loadStart, followCall, toast, patch } = useApp();
-  const { start, call, search, tasks, pages, hits } = state;
-  const findTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+const RunningCall = () => (
+  <>
+    <p className="ask">A call is being recorded.</p>
+    <div className="go">
+      <button className="btn" onClick={() => void followCall()}>
+        Back to the call
+      </button>
+    </div>
+  </>
+);
 
+function StartCall({ start }: { start: StartPage }) {
+  const { isStarting } = useAppState();
+
+  // Apps open and headsets are plugged in while this page waits.
   useEffect(() => {
-    const iv = setInterval(async () => {
-      if (state.view !== "start" || state.call || document.hidden) return;
-      const sel = document.querySelector("select:focus");
-      if (sel) return;
-      const before = JSON.stringify(state.start);
-      await loadStart();
-      if (
-        state.view !== "start" ||
-        state.call ||
-        JSON.stringify(state.start) === before ||
-        document.querySelector("select:focus")
-      )
-        return;
-    }, 4000);
-    return () => clearInterval(iv);
-  }, [loadStart, state]);
-
-  if (!start) {
-    return (
-      <p className="soft">
-        Windows did not say what can be recorded. Start the app again.
-      </p>
-    );
-  }
-
-  const onFindInput = (value: string) => {
-    patch({ search: value });
-    clearTimeout(findTimer.current);
-    findTimer.current = setTimeout(async () => {
-      const asked = value;
-      const found = await api("search", toast, asked);
-      if (asked !== state.search) return;
-      if (found) {
-        patch({
-          pages: found.pages as typeof pages,
-          hits: found.hits as typeof hits,
-        });
-      }
-    }, 200);
-  };
-
-  const hasTasks =
-    tasks.mine.length > 0 || tasks.theirs.length > 0 || tasks.older > 0;
+    const timer = setInterval(() => {
+      if (!document.hidden && !document.querySelector("select:focus")) void loadStart();
+    }, LOOK_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <>
-      {call ? (
-        <>
-          <p className="ask">A call is being recorded.</p>
-          <div className="go">
-            <button
-              type="button"
-              className="btn"
-              id="to-call"
-              onClick={() => void followCall()}
-            >
-              Back to the call
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <StartSentence prefix="Take notes on my call in" start={start} />
-          <div className="go">
-            <button type="button" className="btn" id="start">
-              Start
-            </button>
-            <span className="soft">
-              <span
-                className={`hint${start.is_ready_problem || start.is_problem ? " problem" : ""}`}
-              >
-                {start.ready || start.hint}
-              </span>{" "}
-              Tell everyone that you are recording.
-              {start.is_cloud
-                ? " The words, never the sound, go to your notes model while you talk."
-                : ""}
-            </span>
-          </div>
-        </>
-      )}
-
-      <div id="owed">
-        {hasTasks ? (
-          <>
-            {tasks.mine.length > 0 ? (
-              <>
-                <h2>For you</h2>
-                <ul className="owed">
-                  {tasks.mine.map((t) => (
-                    <TaskItem key={`${t.page}-${t.note}`} t={t} />
-                  ))}
-                </ul>
-              </>
-            ) : null}
-            {tasks.theirs.length > 0 ? (
-              <>
-                <h2>Waiting for others {tasks.theirs.length}</h2>
-                <ul className="owed">
-                  {tasks.theirs.map((t) => (
-                    <TaskItem key={`${t.page}-${t.note}`} t={t} />
-                  ))}
-                </ul>
-              </>
-            ) : null}
-            {tasks.older > 0 ? (
-              <button type="button" className="quiet" id="show-older">
-                Show older
-              </button>
-            ) : null}
-          </>
-        ) : null}
+      <StartSentence prefix="Take notes on my call in" start={start} />
+      <div className="go">
+        <button className="btn" disabled={isStarting} onClick={() => void startCall()}>
+          {isStarting ? "Starting" : "Start"}
+        </button>
+        <span className="soft">
+          <span className={start.is_problem ? "hint problem" : "hint"}>{start.ready}</span> Tell
+          everyone that you are recording.
+          {start.is_cloud &&
+            " The words, never the sound, go to your notes model while you talk."}
+        </span>
       </div>
+    </>
+  );
+}
 
+function Tasks() {
+  const { mine, theirs, older } = useAppState().tasks;
+  return (
+    <div id="owed">
+      <TaskList title="For you" tasks={mine} />
+      <TaskList title={`Waiting for others ${theirs.length}`} tasks={theirs} />
+      {older > 0 && (
+        <button className="quiet" onClick={() => void loadTasks(true)}>
+          Show older
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TaskList({ title, tasks }: { title: string; tasks: ListedTask[] }) {
+  if (!tasks.length) return null;
+  return (
+    <>
+      <h2>{title}</h2>
+      <ul className="owed">
+        {tasks.map((task) => (
+          <li className="it" key={`${task.page} ${task.note}`}>
+            <button
+              role="checkbox"
+              aria-checked="false"
+              aria-label={`Done: ${task.text}`}
+              onClick={() => void tickTask(task)}
+            />
+            <div>
+              <span className="tx">{task.text}</span>{" "}
+              {task.deadline && <span className="when">{task.deadline} </span>}
+              <span className="soft">
+                {task.heading}, {task.day}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function Search() {
+  const { search: words, hits, pages } = useAppState();
+  return (
+    <>
       <input
         className="find"
         id="find"
@@ -157,44 +118,36 @@ export function StartView() {
         placeholder="Find in earlier notes"
         aria-label="Find in earlier notes"
         autoComplete="off"
-        defaultValue={search}
-        onInput={(e) => onFindInput(e.currentTarget.value)}
+        value={words}
+        onChange={(event) => search(event.currentTarget.value)}
       />
-
       <ul className="hits">
-        {search && hits.length > 0
-          ? hits.map((h) => (
-              <li key={`${h.page}-${h.at}`}>
-                <button type="button" data-open={h.page}>
-                  <span className="soft">{h.day}</span>
-                  <span
-                    dangerouslySetInnerHTML={{
-                      __html: highlight(h.text, search),
-                    }}
-                  />
-                </button>
-              </li>
-            ))
-          : null}
-      </ul>
-
-      <ul className="past">
-        {pages.length > 0 ? (
-          pages.map((p) => (
-            <li key={p.id}>
-              <button type="button" data-open={p.id}>
-                <span className="soft">{p.day}</span>
-                <b>
-                  <span>{p.heading}</span>
-                </b>
-                <span className="soft">{p.about}</span>
+        {words &&
+          hits.map((hit, index) => (
+            <li key={index}>
+              <button onClick={() => void openPageById(hit.page)}>
+                <span className="soft">{hit.day}</span>
+                <span>
+                  <Marked parts={markWords(hit.text, words)} />
+                </span>
               </button>
             </li>
-          ))
-        ) : (
-          <li className="none">
-            {search ? "Nothing found." : "Your notes will appear here."}
+          ))}
+      </ul>
+      <ul className="past">
+        {pages.map((page) => (
+          <li key={page.id}>
+            <button onClick={() => void openPageById(page.id)}>
+              <span className="soft">{page.day}</span>
+              <b>
+                <span>{page.heading}</span>
+              </b>
+              <span className="soft">{page.about}</span>
+            </button>
           </li>
+        ))}
+        {!pages.length && (
+          <li className="none">{words ? "Nothing found." : "Your notes will appear here."}</li>
         )}
       </ul>
     </>

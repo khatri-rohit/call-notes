@@ -1,7 +1,10 @@
-import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
 import "@ui/style.css";
+import { App } from "./App";
 
-const root = document.getElementById("root");
-if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);
+const root = createRoot(document.getElementById("root")!);
+const show = () => root.render(<App />);
+
+// Python can be connected before or after this script runs.
+if (window.pywebview) show();
+else window.addEventListener("pywebviewready", show, { once: true });

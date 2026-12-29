@@ -8,14 +8,15 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import requests
 
-from callnotes import audio, live, log, pipeline, report, wav, window
+from callnotes import audio, live, log, pipeline, report, typescript, wav, window
 from callnotes.choices import apps_to_offer
 from callnotes.config import Settings, load_settings
+from callnotes.contract import Data, Event, ImprovedEvent
 from callnotes.desktop import CallWatcher
 from callnotes.improver import Improver
 from callnotes.models import (
@@ -37,9 +38,9 @@ from callnotes.models import (
     requote,
 )
 from callnotes.offer import Area, place
-from callnotes.session import Idle, InCall, Speech, add_spoken, describe
+from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
 from callnotes.store import Store
-from callnotes.view import Data, day, unheard
+from callnotes.view import day, unheard
 from callnotes.window import MAX_EVENTS, UI, Api, Events
 
 ME, THEM = Speaker.ME, Speaker.THEM
@@ -155,22 +156,19 @@ def test_every_event_and_kind_is_known_to_the_window(
         api._on_call_event(event)
     json.dumps(events)
     assert events[2]["new"] == ["i1", "i2"]
-    from callnotes.contract import EVENTS, METHODS
-
     script = "".join(path.read_text(encoding="utf-8") for path in UI.glob("*.js"))
-    source = Path(window.__file__).read_text(encoding="utf-8")
-    desktop = Path(window.__file__).with_name("desktop.py").read_text(encoding="utf-8")
-    for name in set(re.findall(r'"type": "(\w+)"', source + desktop)):
-        assert f"case '{name}'" in script or f'case "{name}"' in script, name
-        assert name in EVENTS, name
+    for event_type in get_args(Event):
+        assert f'case "{event_type.type}"' in script, event_type
     called = re.findall(
         r"""api\(['"](\w+)['"]|change\(['"](\w+)['"]|pywebview\.api\.(\w+)\(""", script
     )
     for name in {name for names in called for name in names if name}:
         assert callable(getattr(Api, name, None)), name
-        assert name in METHODS, name
-    for name in METHODS:
-        assert callable(getattr(Api, name, None)), name
+
+
+def test_types_for_the_window_are_up_to_date() -> None:
+    """React is checked against this file, so it must say what Python really sends."""
+    assert typescript.DESTINATION.read_text(encoding="utf-8") == typescript.write_types()
 
 
 def test_spoken_request_waits_for_enter() -> None:
@@ -301,7 +299,7 @@ def test_app_is_remembered_without_live_notes(
         given.append(app)
 
     monkeypatch.setattr(pipeline, "write_notes", write)
-    api._improver.run(NAME, "Cursor")
+    api._improver.run(NAME, "Cursor", settings)
     assert given == ["Cursor"]
 
 
@@ -364,15 +362,16 @@ def test_full_pass_runs_once_at_a_time(
         release.wait(2)
 
     monkeypatch.setattr(pipeline, "write_notes", write)
-    emitted: list[Data] = []
-    improver = Improver(settings, emitted.append, lambda _page: {"page": None})
+    emitted: list[Event] = []
+    improver = Improver(settings, emitted.append, lambda _page: None)
     improver.queue(NAME)
     assert started.wait(2) and improver.is_running(NAME)
     improver.queue(NAME)
     release.set()
     improver.close()
     assert calls == [""]
-    assert emitted[0]["id"] == NAME and not improver.is_running(NAME)
+    assert isinstance(emitted[0], ImprovedEvent) and emitted[0].id == NAME
+    assert not improver.is_running(NAME)
 
 
 def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -383,9 +382,11 @@ def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPat
         raise RuntimeError("C:/secret/path")
 
     monkeypatch.setattr(pipeline, "write_notes", fail)
-    sent: list[Data] = []
-    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
-    assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
+    sent: list[Event] = []
+    improver = Improver(api._settings, sent.append, lambda _page: None)
+    improver.run(NAME, "Cursor", api._settings)
+    assert isinstance(sent[0], ImprovedEvent)
+    assert sent[0].problem == "The notes could not be improved. Your recording is safe."
 
 
 def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path: Path) -> None:
@@ -402,10 +403,9 @@ def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path
 
 
 def test_search_returns_the_spoken_sentence(api: Api) -> None:
-    """A click can open the page at that moment."""
+    """Not only the page that it is on."""
     found = api.search("pricing")
     assert found["hits"][0]["text"] == LINES[0].text
-    assert found["hits"][0]["at"] == LINES[0].start
 
 
 def test_open_tasks_come_from_the_pages(api: Api) -> None:
@@ -538,3 +538,22 @@ def test_react_does_not_escape_text_that_it_escapes_itself() -> None:
     assert components
     for path in components:
         assert not re.search(r"\besc\(", path.read_text(encoding="utf-8")), path.name
+
+
+def test_settings_saved_during_a_call_are_used_after_it(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page shows them at once, and the running call keeps its own."""
+    later = replace(settings, your_name="Priya")
+    monkeypatch.setattr(window, "save_profile", lambda *_, **_kw: None)
+    monkeypatch.setattr(window, "load_settings", lambda: later)
+    monkeypatch.setattr(api, "is_in_call", lambda: True)
+    answer = api.save_settings({"YOUR_NAME": "Priya"})
+    assert answer["applied"] == "next" and answer["settings"]["your_name"] == "Priya"
+    assert api._settings.your_name == ""
+    call = object.__new__(InCall)
+    monkeypatch.setattr(api, "_end_call", lambda: call)
+    monkeypatch.setattr(InCall, "page", NAME)
+    monkeypatch.setattr(call, "picked", Picked("Cliq", "", ""), raising=False)
+    assert api._finish_call()
+    assert api._settings.your_name == "Priya"

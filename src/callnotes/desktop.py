@@ -16,6 +16,7 @@ import webview
 
 from callnotes import apps, log
 from callnotes.config import load_settings
+from callnotes.contract import ProblemEvent, to_data
 from callnotes.models import CallNotesError
 from callnotes.offer import Offer
 from callnotes.storage import LOGS
@@ -62,7 +63,8 @@ class Desktop:
         self._icon: Any = None
         self._offer = Offer(self._accept_offer)
         self._shortcut_thread = 0
-        page = UI.with_name("web") if os.environ.get("CALLNOTES_WINDOW") == "web" else UI
+        # The window from before React, until nobody needs it any more.
+        page = UI if os.environ.get("CALLNOTES_WINDOW") == "old" else UI.with_name("web")
         window = webview.create_window(
             TITLE,
             str(page / "index.html"),
@@ -225,7 +227,7 @@ class Desktop:
         """Record this app, and show the window. The window hears about the call by itself."""
         answer = self._api.start_call(app)
         if "error" in answer:
-            self._events.send({"type": "problem", "text": answer["error"]})
+            self._events.send(to_data(ProblemEvent(answer["error"])))
         self.show()
 
     def _watch_shortcut(self) -> None:
@@ -239,12 +241,7 @@ class Desktop:
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == _HOTKEY_MESSAGE:
                 if message.wParam == 2:
-
-                    def mark() -> None:
-                        """Keep the last line of the running call."""
-                        self._api.mark_now()
-
-                    self._later(mark)
+                    self._later(self._api.mark_now)
                 else:
                     self.show()
         user32.UnregisterHotKey(None, 1)

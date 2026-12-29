@@ -265,8 +265,7 @@ class Live:
         self._ended = threading.Event()
         self._lock = threading.Lock()  # for everything below, and for saving
         self._lines: list[Utterance] = []
-        self._waiting: list[Utterance] = []  # lines without notes yet
-        self._arrived: dict[Utterance, float] = {}  # when each of those was made
+        self._waiting: dict[Utterance, float] = {}  # lines without notes yet, and since when
         self._waiting_since = 0.0
         self._page = Page(PageId(call.name))
         self._speech_ready = False
@@ -313,7 +312,7 @@ class Live:
             now = time.monotonic()
             piece_since = self._piece_since
             with self._lock:
-                oldest = min((self._arrived[line] for line in self._waiting), default=None)
+                oldest = min(self._waiting.values(), default=None)
             status = call_status(
                 speech_ready=self._speech_ready,
                 speech_ok=self._speech_ok,
@@ -416,9 +415,8 @@ class Live:
         with self._lock:
             if self._ended.is_set():
                 return
-            self._waiting = sorted([*self._waiting, *lines])
             self._waiting_since = time.monotonic()
-            self._arrived |= dict.fromkeys(lines, self._waiting_since)
+            self._waiting |= dict.fromkeys(lines, self._waiting_since)
             self._lines = sorted([*self._lines, *lines])
             self._store.save_lines(self._page.id, self._lines)
         for line in lines:
@@ -432,10 +430,10 @@ class Live:
         while not self._ended.wait(POLL_SECONDS):
             if not self._settings.uses_notes:
                 with self._lock:
-                    self._waiting = []
+                    self._waiting.clear()
                 continue
             with self._lock:
-                new = self._waiting[:PART_LINES]
+                new = sorted(self._waiting)[:PART_LINES]
                 waited = time.monotonic() - self._waiting_since
             quiet = waited >= NOTES_AFTER_QUIET
             late = waited >= NOTES_AFTER_SECONDS
@@ -477,7 +475,8 @@ class Live:
             notes = take_model_notes(before, sent, notes)
             if notes != before:
                 self._save_page(replace(self._page, notes=notes))
-            self._waiting = [line for line in self._waiting if line not in used]
+            for line in used:
+                self._waiting.pop(line, None)
             self._waiting_since = time.monotonic()
         if notes != before:
             self._report(NewNotes(before, self._page))

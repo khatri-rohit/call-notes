@@ -1,102 +1,74 @@
-import { useApp } from "../context/AppContext";
+import type { ReactNode } from "react";
+import { followCall } from "../actions/call";
+import { changePage, copyPage, showConversation } from "../actions/page";
+import { openSettings } from "../actions/settings";
+import { makePage, openStart } from "../actions/start";
+import { useAppState, type OpenPage } from "../state";
 
 export function Header() {
-  const { state, openStart, openSettings, fold, followCall } = useApp();
-  const { view, call, page, talk } = state;
-  const p = page;
-
-  if (view === "setup") {
-    return (
-      <header>
-        <div className="wrap">
-          <b>call-notes</b>
-        </div>
-      </header>
-    );
-  }
-
-  if (view === "settings") {
-    return (
-      <header>
-        <div className="wrap">
-          <button type="button" id="back" onClick={() => void openStart()}>
-            All notes
-          </button>
-          <span className="push" />
-        </div>
-      </header>
-    );
-  }
-
-  if (view === "start") {
-    return (
-      <header>
-        <div className="wrap">
-          <b>call-notes</b>
-          <span className="push" />
-          {call ? (
-            <button type="button" id="to-call" onClick={() => void followCall()}>
-              Back to the call
-            </button>
-          ) : (
-            <>
-              <button type="button" id="settings" onClick={() => void openSettings()}>
-                Settings
-              </button>
-              <button type="button" id="blank">
-                New page
-              </button>
-            </>
-          )}
-        </div>
-      </header>
-    );
-  }
-
-  if (!p) return <header><div className="wrap" /></header>;
-
-  const live = !!p.is_live;
-  const foldEl = p.is_call ? (
-    <div className="fold push" role="group" aria-label="View">
-      <button
-        type="button"
-        data-fold=""
-        aria-pressed={!talk}
-        onClick={() => fold(false)}
-      >
-        Notes
-      </button>
-      <button
-        type="button"
-        data-fold="1"
-        aria-pressed={talk}
-        onClick={() => fold(true)}
-      >
-        Conversation
-      </button>
-    </div>
-  ) : (
-    <span className="push" />
-  );
-
   return (
     <header>
       <div className="wrap">
-        <button type="button" id="back" onClick={() => void openStart()}>
-          All notes
-        </button>
-        {foldEl}
-        {p.can_undo && !live && p.state === "page" ? (
-          <button type="button" id="undo">
-            Undo
-          </button>
-        ) : null}
-        {live || (p.state !== "page" && p.state !== "text") ? null : (
-          <button type="button" id="copy">
-            Copy
-          </button>
-        )}
+        <Buttons />
       </div>
     </header>
+  );
+}
+
+function Buttons(): ReactNode {
+  const { view, call } = useAppState();
+  switch (view?.kind) {
+    case undefined:
+    case "setup":
+      return <b>call-notes</b>;
+    case "settings":
+      return <Back />;
+    case "start":
+      return (
+        <>
+          <b>call-notes</b>
+          <span className="push" />
+          {call ? (
+            <button onClick={() => void followCall()}>Back to the call</button>
+          ) : (
+            <>
+              <button onClick={() => void openSettings()}>Settings</button>
+              <button onClick={() => void makePage()}>New page</button>
+            </>
+          )}
+        </>
+      );
+    case "page":
+      return <PageButtons open={view} />;
+  }
+}
+
+const Back = () => <button onClick={() => void openStart()}>All notes</button>;
+
+function PageButtons({ open: { page, isConversation } }: { open: OpenPage }) {
+  const isNotes = page.state === "page";
+  const isLive = isNotes && page.is_live;
+  return (
+    <>
+      <Back />
+      {isNotes && page.is_call ? (
+        <div className="fold push" role="group" aria-label="View">
+          <button aria-pressed={!isConversation} onClick={() => showConversation(false)}>
+            Notes
+          </button>
+          <button aria-pressed={isConversation} onClick={() => showConversation(true)}>
+            Conversation
+          </button>
+        </div>
+      ) : (
+        <span className="push" />
+      )}
+      {isNotes && page.can_undo && !isLive && (
+        <button onClick={() => void changePage("undo")}>Undo</button>
+      )}
+      {(page.state === "text" || (isNotes && !isLive)) && (
+        <button onClick={() => void copyPage()}>Copy</button>
+      )}
+    </>
   );
 }

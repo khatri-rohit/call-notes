@@ -12,7 +12,7 @@ uv run ruff format
 uv run ruff check
 uv run mypy
 uv run pytest
-uv run python -m callnotes.contract
+uv run python -m callnotes.typescript
 ```
 
 If you change the React window in `web/`:
@@ -20,6 +20,8 @@ If you change the React window in `web/`:
 ```
 cd web
 npm ci
+npm run format
+npm run check
 npm run build
 ```
 
@@ -40,16 +42,22 @@ These are useful and small:
 
 1. A search result that is only a title should still open the page.
 2. After **Show** on a full-pass summary, the yellow marks should go away when you leave the page.
-3. The React window in `web/` should keep the caret when a new note arrives (the vanilla window already does).
+3. Long microphone names are cut off in the sentence on the start page.
 
 Open an issue for anything larger than a few files.
 
 ## The window
 
-Python owns the API. `src/callnotes/contract.py` lists every method and event.
-`uv run python -m callnotes.contract` writes the TypeScript types. The window you run today is
-`src/callnotes/ui/`. React lives in `web/` and builds into `src/callnotes/web/`. To try it:
+Python owns the API: the methods of `Api` in `window.py`, and the types in `contract.py`.
+`uv run python -m callnotes.typescript` writes them for the window.
+
+The window is React, in `web/`, and is built into `src/callnotes/web/`. `npm test` there uses it like a
+person does, with a pretend Python. Add a test for whatever you change.
+
+The window from before React is still in `src/callnotes/ui/`, and will be removed. It opens with:
 
 ```
-CALLNOTES_WINDOW=web uv run callnotes-app
+CALLNOTES_WINDOW=old uv run callnotes-app
 ```
+
+The two share `ui/style.css`.

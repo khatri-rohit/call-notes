@@ -862,3 +862,9 @@ th.new {
     background: transparent;
     outline: 0;
 }
+
+/* The place of a note that is typed, while it is still empty. */
+.new-note .tx {
+    display: block;
+    min-height: 1.4em;
+}

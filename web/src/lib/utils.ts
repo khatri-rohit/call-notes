@@ -1,41 +1,28 @@
-/** Escape text before it is shown in HTML. */
-const ESCAPES: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
+/** Whether the user asked Windows for fewer movements. */
+export const calm = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
 
-export const esc = (text: unknown) =>
-  String(text ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
+/** Write a time as 4:05 or 1:04:05. */
+export function clockTime(seconds: number) {
+  const twoDigits = (value: number) => String(Math.floor(value)).padStart(2, "0");
+  const minutes = seconds / 60;
+  if (minutes < 60) return `${Math.floor(minutes)}:${twoDigits(seconds % 60)}`;
+  return `${Math.floor(minutes / 60)}:${twoDigits(minutes % 60)}:${twoDigits(seconds % 60)}`;
+}
 
-export const calm = () => matchMedia("(prefers-reduced-motion:reduce)");
+export const amount = (value: number) =>
+  value.toLocaleString("en", { maximumFractionDigits: 2 });
 
-export const mmss = (seconds: number) => {
-  const t = Math.max(0, Math.floor(seconds));
-  const h = Math.floor(t / 3600);
-  const two = (n: number) => String(n).padStart(2, "0");
-  return h
-    ? `${h}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`
-    : `${Math.floor(t / 60)}:${two(t % 60)}`;
-};
+export type Part = { text: string; isMarked: boolean };
 
-export const amount = (v: number | string) =>
-  Number(v).toLocaleString("en", { maximumFractionDigits: 2 });
-
-export const highlight = (text: string, search: string) => {
-  const bits = (search || "")
-    .trim()
+/** Cut a text into the parts that a search matches, and those between them. */
+export function markWords(text: string, search: string): Part[] {
+  const words = search
     .split(/\s+/)
     .filter(Boolean)
     .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!bits.length) return esc(text);
-  return esc(text).replace(
-    new RegExp(`(${bits.join("|")})`, "gi"),
-    "<mark>$1</mark>",
-  );
-};
-
-export const cap = (text: string) =>
-  text ? text[0].toUpperCase() + text.slice(1) : text;
+  if (!words.length) return [{ text, isMarked: false }];
+  // Splitting at a group keeps what matched, at every second place.
+  return text
+    .split(new RegExp(`(${words.join("|")})`, "gi"))
+    .map((part, index) => ({ text: part, isMarked: index % 2 === 1 }));
+}
