@@ -1,5 +1,4 @@
 import { useApp } from "../context/AppContext";
-import { esc } from "../lib/utils";
 import { CallConversation, CallNotes } from "./call/CallNotes";
 import { BlockShell } from "./page/BlockShell";
 
@@ -19,12 +18,12 @@ export function PageView() {
           : "";
     return (
       <>
-        <h1>{esc(p.heading)}</h1>
+        <h1>{p.heading}</h1>
         <p className="meta state">
-          {p.is_improving ? esc(p.progress || "Waiting") : ""}
+          {p.is_improving ? p.progress || "Waiting" : ""}
         </p>
         {p.text ? (
-          <div className="old">{esc(p.text)}</div>
+          <div className="old">{p.text}</div>
         ) : (
           <p>{about}</p>
         )}
@@ -37,11 +36,11 @@ export function PageView() {
   const title = p.title || (p.is_call ? p.heading : "Untitled");
   const meta = p.is_call ? (
     <>
-      {!live && p.title ? esc(p.when) : null}
+      {!live && p.title ? p.when : null}
       {!live && p.length ? (
         <>
           {p.title ? ", " : ""}
-          {esc(p.length)},{" "}
+          {p.length},{" "}
         </>
       ) : !live && p.title ? (
         ", "
@@ -53,18 +52,18 @@ export function PageView() {
         data-edit="them"
         aria-label="Name of the other person"
       >
-        {esc(p.them)}
+        {p.them}
       </span>
-      {p.app ? <> on {esc(p.app)}</> : null}
+      {p.app ? <> on {p.app}</> : null}
     </>
   ) : (
-    esc(p.when ?? "")
+    p.when ?? ""
   );
 
   const changed =
     !live && state.pass ? (
       <p className="soft pass">
-        {esc(state.pass)}{" "}
+        {state.pass}{" "}
         <button type="button" className="quiet" id="show-pass">
           Show
         </button>
@@ -79,7 +78,7 @@ export function PageView() {
         data-edit="title"
         aria-label="Title"
       >
-        {esc(live ? "Your call" : title)}
+        {live ? "Your call" : title}
       </h1>
       <p className="meta">{meta}</p>
       {changed}

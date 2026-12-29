@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useApp } from "../context/AppContext";
 import { api } from "../lib/api";
-import { esc, highlight } from "../lib/utils";
+import { highlight } from "../lib/utils";
 import { StartSentence } from "../components/StartSentence";
 import type { OpenTask } from "../contract";
 
@@ -15,15 +15,15 @@ function TaskItem({ t }: { t: OpenTask }) {
         aria-label={`Done: ${t.text}`}
       />
       <div>
-        <span className="tx">{esc(t.text)}</span>
+        <span className="tx">{t.text}</span>
         {t.deadline ? (
           <>
             {" "}
-            <span className="when">{esc(t.deadline)}</span>
+            <span className="when">{t.deadline}</span>
           </>
         ) : null}{" "}
         <span className="soft">
-          {esc(t.heading)}, {esc(t.day)}
+          {t.heading}, {t.day}
         </span>
       </div>
     </li>
@@ -166,7 +166,7 @@ export function StartView() {
           ? hits.map((h) => (
               <li key={`${h.page}-${h.at}`}>
                 <button type="button" data-open={h.page}>
-                  <span className="soft">{esc(h.day)}</span>
+                  <span className="soft">{h.day}</span>
                   <span
                     dangerouslySetInnerHTML={{
                       __html: highlight(h.text, search),
@@ -183,11 +183,11 @@ export function StartView() {
           pages.map((p) => (
             <li key={p.id}>
               <button type="button" data-open={p.id}>
-                <span className="soft">{esc(p.day)}</span>
+                <span className="soft">{p.day}</span>
                 <b>
-                  <span>{esc(p.heading)}</span>
+                  <span>{p.heading}</span>
                 </b>
-                <span className="soft">{esc(p.about)}</span>
+                <span className="soft">{p.about}</span>
               </button>
             </li>
           ))

@@ -711,7 +711,8 @@ def _notes_ready(settings: Settings) -> bool:
     """Whether the notes model answers. Without a model, notes are not expected."""
     if not settings.uses_notes:
         return True
-    path = "/api/tags" if settings.summary_provider == "ollama" else "/models"
+    # Ollama can take seconds to list its models, which once looked like no answer.
+    path = "/api/version" if settings.summary_provider == "ollama" else "/models"
     try:
         requests.get(settings.summary_url + path, headers=settings.summary_headers, timeout=0.3)
         return True

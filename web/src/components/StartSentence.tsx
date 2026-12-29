@@ -1,4 +1,3 @@
-import { esc } from "../lib/utils";
 import type { StartJson } from "../vite-env.d";
 
 const BROWSERS = /^(arc|brave|chrome|firefox|msedge|opera|vivaldi)$/i;
@@ -55,13 +54,8 @@ export function StartSentence({
     <p className="ask">
       {prefix}{" "}
       {pickApp(start)}
-      {!start.app ? (
-        <>
-          {" "}
-          through my {pickDevice("speaker", "Speaker", start)} with my{" "}
-          {pickDevice("microphone", "Microphone", start)}
-        </>
-      ) : null}
+      {start.app ? null : <> through my {pickDevice("speaker", "Speaker", start)}</>} with my{" "}
+      {pickDevice("microphone", "Microphone", start)}
     </p>
   );
 }
@@ -78,10 +72,8 @@ export function UsingPanel({
       <div className="wrap">
         <StartSentence prefix="Recording" start={start} />
         <p className="soft">
-          {esc(
-            trouble ||
-              "Changes apply at once, and the call keeps recording.",
-          )}
+          {trouble ||
+            "Changes apply at once, and the call keeps recording."}
         </p>
       </div>
     </div>

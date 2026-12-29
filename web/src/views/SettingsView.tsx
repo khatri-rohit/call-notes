@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { useApp } from "../context/AppContext";
 import { api } from "../lib/api";
 import { keyValue, settingsValues } from "../lib/settings";
-import { esc } from "../lib/utils";
 import type { SettingsJson } from "../vite-env.d";
 
 function leavesFromDom(c: SettingsJson) {
@@ -104,7 +103,7 @@ export function SettingsView() {
           />
         </label>
         <p className="soft" id="leaves">
-          {esc(leavesFromDom(c))}
+          {leavesFromDom(c)}
         </p>
         <p>
           <button type="button" id="test-notes" className="quiet">

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { mmss, useApp } from "../context/AppContext";
 import { api } from "../lib/api";
-import { esc } from "../lib/utils";
 import { READY, isWaiting, type LineState } from "../context/state";
 import { UsingPanel } from "./StartSentence";
 
@@ -58,7 +57,7 @@ export function FooterLine() {
             onClick={() => using(!state.usingOpen)}
           >
             <span className="rec">{mmss(elapsed())}</span>
-            <u>{esc(state.call.app)}</u>
+            <u>{state.call.app}</u>
           </button>
           <div
             className={`cap${cap.isProblem || cap.text.length < 40 ? " fit" : ""}`}

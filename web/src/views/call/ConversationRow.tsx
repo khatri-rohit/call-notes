@@ -1,4 +1,3 @@
-import { esc } from "../../lib/utils";
 import type { LineJson, NoteJson, PageJson, QuoteJson } from "../../vite-env.d";
 
 function isFrom(quote: QuoteJson, line: LineJson) {
@@ -15,16 +14,16 @@ function said(line: LineJson, notes: NoteJson[]) {
     }
   spans.sort((a, b) => a[0] - b[0]);
   let end = 0;
-  const parts: { html: string; marked: boolean }[] = [];
+  const parts: { text: string; marked: boolean }[] = [];
   for (let i = 0; i < spans.length; i++) {
     let [a, b] = spans[i];
     while (i + 1 < spans.length && spans[i + 1][0] <= b)
       b = Math.max(b, spans[++i][1]);
-    if (end < a) parts.push({ html: esc(t.slice(end, a)), marked: false });
-    parts.push({ html: esc(t.slice(a, b)), marked: true });
+    if (end < a) parts.push({ text: t.slice(end, a), marked: false });
+    parts.push({ text: t.slice(a, b), marked: true });
     end = b;
   }
-  if (end < t.length) parts.push({ html: esc(t.slice(end)), marked: false });
+  if (end < t.length) parts.push({ text: t.slice(end), marked: false });
   const hasMark = parts.some((p) => p.marked);
   return { parts, hasMark };
 }
@@ -51,13 +50,13 @@ export function ConversationRow({
 
   return (
     <div className={`row ${hasMark ? "has" : ""}`}>
-      <span className="n">{esc(name(line.speaker, page))}</span>
+      <span className="n">{name(line.speaker, page)}</span>
       <q>
         {parts.map((p, i) =>
           p.marked ? (
-            <mark key={i}>{p.html}</mark>
+            <mark key={i}>{p.text}</mark>
           ) : (
-            <span key={i}>{p.html}</span>
+            <span key={i}>{p.text}</span>
           ),
         )}
       </q>
@@ -66,13 +65,13 @@ export function ConversationRow({
           {beside.map((n) => (
             <div key={n.id} data-n={n.id}>
               {n.group === "Answered" ? (
-                <s>{esc(n.content.text ?? "")}</s>
+                <s>{n.content.text ?? ""}</s>
               ) : (
-                esc(n.content.text ?? "")
+                n.content.text ?? ""
               )}
               <small>
-                {esc(n.group)}
-                {n.content.deadline ? `, ${esc(n.content.deadline)}` : ""}
+                {n.group}
+                {n.content.deadline ? `, ${n.content.deadline}` : ""}
               </small>
             </div>
           ))}

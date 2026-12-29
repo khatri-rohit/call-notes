@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from callnotes import audio, live, log, pipeline, report, wav, window
 from callnotes.choices import apps_to_offer
@@ -514,3 +515,26 @@ def test_each_time_you_speak_adds_to_the_line(
     assert answers[2] == ""
     assert line == "Make a table with three plans and mark the cheapest."
     assert "error" in api.heard(5)
+
+
+def test_a_slow_list_of_models_does_not_look_like_no_answer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ollama answers at once, but listing many models took it 2 seconds."""
+
+    def get(url: str, **_: Any) -> None:
+        """Be too slow for the list, as with many models."""
+        if url.endswith("/api/tags"):
+            raise requests.Timeout
+
+    monkeypatch.setattr(requests, "get", get)
+    assert window._notes_ready(settings)
+
+
+def test_react_does_not_escape_text_that_it_escapes_itself() -> None:
+    """ "Q&A" was shown as "Q&amp;A", and correcting such a note would have saved that."""
+    source = Path(__file__).parents[1] / "web" / "src"
+    components = list(source.rglob("*.tsx"))
+    assert components
+    for path in components:
+        assert not re.search(r"\besc\(", path.read_text(encoding="utf-8")), path.name

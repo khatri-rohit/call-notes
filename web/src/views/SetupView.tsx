@@ -1,5 +1,4 @@
 import { useApp } from "../context/AppContext";
-import { esc } from "../lib/utils";
 import type { SettingsJson } from "../vite-env.d";
 
 function leavesPc(c: SettingsJson) {
@@ -91,7 +90,7 @@ export function SetupView() {
             />
           </label>
           <p className="soft" id="leaves">
-            {esc(leavesPc(c))}
+            {leavesPc(c)}
           </p>
           <p>
             <button type="button" id="test-notes" className="quiet">
@@ -139,7 +138,7 @@ export function SetupView() {
 
   return (
     <>
-      <h1>{esc(now.title)}</h1>
+      <h1>{now.title}</h1>
       <form key={step} id="setup" className="form">
         {now.body}
         <div className="go">

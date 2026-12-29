@@ -1,5 +1,4 @@
 import { useApp } from "../../context/AppContext";
-import { esc } from "../../lib/utils";
 import type { LineJson, NoteJson, PageJson, QuoteJson } from "../../vite-env.d";
 import { ConversationRow } from "./ConversationRow";
 
@@ -53,21 +52,21 @@ function NoteItem({
           spellCheck={false}
           data-edit="note"
         >
-          {isFresh ? <mark className="f">{esc(text)}</mark> : esc(text)}
+          {isFresh ? <mark className="f">{text}</mark> : text}
         </span>
         {n.content.deadline ? (
           <>
             {" "}
             <span className="when">
               {n.content.earlier_deadline && live ? (
-                <s>{esc(n.content.earlier_deadline)}</s>
+                <s>{n.content.earlier_deadline}</s>
               ) : null}{" "}
               <span
                 contentEditable={live ? undefined : "plaintext-only"}
                 suppressContentEditableWarning
                 data-edit="deadline"
               >
-                {esc(n.content.deadline)}
+                {n.content.deadline}
               </span>
             </span>
           </>
@@ -115,7 +114,7 @@ export function CallNotes() {
       if (!notes.length) return null;
       return (
         <section key={h}>
-          <h2>{esc(h)}</h2>
+          <h2>{h}</h2>
           {notes.map((n) => (
             <NoteItem
               key={n.id}
@@ -143,7 +142,7 @@ export function CallNotes() {
   const unheard =
     p.unheard && !p.is_improving ? (
       <p style={{ marginBottom: 34 }}>
-        <span className="hint problem">{esc(p.unheard)}</span>
+        <span className="hint problem">{p.unheard}</span>
       </p>
     ) : null;
 
@@ -168,7 +167,7 @@ export function CallNotes() {
   const lede = p.opening?.length ? (
     <p className="lede">
       {p.opening.map(([text, marked], i) =>
-        marked ? <mark key={i}>{esc(text)}</mark> : <span key={i}>{esc(text)}</span>,
+        marked ? <mark key={i}>{text}</mark> : <span key={i}>{text}</span>,
       )}
     </p>
   ) : null;
@@ -201,7 +200,7 @@ export function CallConversation() {
       at: c.at,
       el: (
         <p key={`sw-${c.at}`} className="sw">
-          {esc(c.text)}
+          {c.text}
         </p>
       ),
     })),
