@@ -59,16 +59,16 @@ def when(page: Page) -> str:
 def headings(mode: Mode, them: str) -> list[str]:
     """List the headings of a page, in their order. The window puts the first two, which are
     about what to do, on the left."""
-    if mode is Mode.PERSONAL:
-        return ["To learn", "Still unclear", "Key ideas"]
     other = them.lower() if them == Speaker.THEM else them
+    if mode is Mode.PERSONAL:  # the last two only appear on a page that came from Work
+        return ["To learn", "Still unclear", "Key ideas", f"For {other}", "Decided"]
     return ["For me", f"For {other}", "Decided", "Still open", "Good to know"]
 
 
 def heading_of(content: Content, mode: Mode, them: str) -> str:
     """Say under which heading a note belongs. An answered question has none on the page."""
     if mode is Mode.PERSONAL:
-        return _learning_heading(content)
+        return _learning_heading(content, them)
     mine, theirs, decided, still_open, point = headings(mode, them)
     match content:
         case Task(owner=owner):
@@ -83,16 +83,18 @@ def heading_of(content: Content, mode: Mode, them: str) -> str:
             assert_never(content)
 
 
-def _learning_heading(content: Content) -> str:
+def _learning_heading(content: Content, them: str) -> str:
     """Say under which heading a note about something learned belongs."""
-    to_learn, unclear, idea = headings(Mode.PERSONAL, "")
+    to_learn, unclear, idea, theirs, decided = headings(Mode.PERSONAL, them)
     match content:
-        case Task():
-            return to_learn
+        case Task(owner=owner):
+            return to_learn if owner is Speaker.ME else theirs
         case Question(is_answered=is_answered):
             return "Answered" if is_answered else unclear
-        case Point() | Decision():
+        case Point():
             return idea
+        case Decision():
+            return decided
         case _:
             assert_never(content)
 
@@ -149,7 +151,8 @@ def opening(page: Page) -> list[tuple[str, bool]]:
     contents = [note.content for note in page.notes]
     if not contents:
         return []
-    if page.mode is Mode.PERSONAL:
+    # Only a page that came from Work has decisions, and those are still its result.
+    if page.mode is Mode.PERSONAL and not any(isinstance(c, Decision) for c in contents):
         return _learning_opening(contents)
     pieces: list[tuple[str, bool]] = []
     decision = next((c for c in contents if isinstance(c, Decision)), None)
@@ -177,14 +180,17 @@ def opening(page: Page) -> list[tuple[str, bool]]:
 def _learning_opening(contents: list[Content]) -> list[tuple[str, bool]]:
     """Say what was learned and what comes next. A page that only holds a topic to learn says
     that already."""
-    ideas = sum(isinstance(c, Point | Decision) for c in contents)
+    ideas = sum(isinstance(c, Point) for c in contents)
     unclear = sum(isinstance(c, Question) and not c.is_answered for c in contents)
     if not ideas and not unclear:
         return []
     pieces: list[tuple[str, bool]] = []
     if ideas:
         pieces.append(("1 key idea. " if ideas == 1 else f"{ideas} key ideas. ", False))
-    task = next((c for c in contents if isinstance(c, Task) and not c.done), None)
+    task = next(
+        (c for c in contents if isinstance(c, Task) and c.owner is Speaker.ME and not c.done),
+        None,
+    )
     if task:
         pieces += [("Next: ", False), (_lower_first(task.text.rstrip(".")), True), (".", False)]
     if unclear:

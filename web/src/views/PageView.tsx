@@ -1,9 +1,16 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { canAsk, choosePart } from "../actions/line";
-import { changePage, deletePage, showPass } from "../actions/page";
+import {
+  changePage,
+  copyPageToOther,
+  deletePage,
+  movePage,
+  otherMode,
+  showPass,
+} from "../actions/page";
 import { Editable } from "../components/Editable";
 import type { NotesPage, OtherPage } from "../contract";
-import type { OpenPage } from "../state";
+import { useAppState, type OpenPage } from "../state";
 import { BlockView } from "./BlockView";
 import { ConversationView } from "./ConversationView";
 import { NotesView } from "./NotesView";
@@ -54,7 +61,9 @@ function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
         <ConversationView page={page} fresh={open.fresh} />
       ) : (
         <>
-          {(page.is_call || page.mode === "personal") && <NotesView open={open} page={page} />}
+          {(page.is_call || page.mode === "personal" || page.notes.length > 0) && (
+            <NotesView open={open} page={page} />
+          )}
           <div id="blocks">
             {page.blocks.map((block) => (
               <BlockView
@@ -120,8 +129,30 @@ function Foot({ page, label }: { page: NotesPage | OtherPage; label: string | nu
       {label && page.has_audio && !page.is_improving && (
         <button onClick={() => void changePage("improve")}>{label}</button>
       )}
+      <OtherModeButtons />
       <DeleteButton key={page.id} />
     </div>
+  );
+}
+
+/** Move or copy the page to the other mode. A second click waits for the first. */
+function OtherModeButtons() {
+  const { name } = otherMode(useAppState().mode);
+  const [isBusy, setIsBusy] = useState(false);
+  const once = async (work: () => Promise<void>) => {
+    setIsBusy(true);
+    await work();
+    setIsBusy(false);
+  };
+  return (
+    <>
+      <button disabled={isBusy} onClick={() => void once(movePage)}>
+        Move to {name}
+      </button>
+      <button disabled={isBusy} onClick={() => void once(copyPageToOther)}>
+        Copy to {name}
+      </button>
+    </>
   );
 }
 

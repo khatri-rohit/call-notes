@@ -1,9 +1,17 @@
 import { flushSync } from "react-dom";
-import type { Answers, NoteId, NotesPage } from "../contract";
+import type { Answers, Mode, NoteId, NotesPage } from "../contract";
 import { rememberNotes } from "../lib/motion";
 import { keepAtEnd, scrollToStart } from "../lib/scroll";
 import { ask } from "../python";
-import { openNotes, openPage, update, updatePage, type AnyPage, type OpenPage } from "../state";
+import {
+  current,
+  openNotes,
+  openPage,
+  update,
+  updatePage,
+  type AnyPage,
+  type OpenPage,
+} from "../state";
 import { notify } from "../toast";
 import { openStart } from "./start";
 
@@ -123,6 +131,28 @@ export async function deletePage() {
   if (!(await ask("delete", openPage()?.page.id))) return;
   notify("Moved to the Windows recycle bin");
   await openStart();
+}
+
+const MODE_NAMES: Record<Mode, string> = { work: "Work", personal: "Personal" };
+
+/** The mode that a page can go to from here. */
+export function otherMode(mode: Mode) {
+  const other: Mode = mode === "work" ? "personal" : "work";
+  return { mode: other, name: MODE_NAMES[other] };
+}
+
+/** Take the open page to the other mode. It is no longer here, so the list is shown. */
+export async function movePage() {
+  const { mode, name } = otherMode(current().mode);
+  if (!(await ask("move_page", openPage()?.page.id, mode))) return;
+  notify(`Moved to ${name}`);
+  await openStart();
+}
+
+/** Make a copy of the open page in the other mode. This one stays open. */
+export async function copyPageToOther() {
+  const { mode, name } = otherMode(current().mode);
+  if (await ask("copy_page", openPage()?.page.id, mode)) notify(`Copied to ${name}`);
 }
 
 /** Mark what the full pass changed. */

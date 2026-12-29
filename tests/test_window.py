@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -680,3 +681,90 @@ def test_open_call_app_is_not_suggested_for_a_lesson(
     assert api.choose("app", "chrome")["app"] == "chrome"
     api.switch_mode("work")
     assert api.start_page()["app"] == "Cliq"
+
+
+def files_of(folder: Path) -> dict[str, bytes]:
+    """Read every file of a page, by its place in the folder."""
+    return {
+        str(path.relative_to(folder)): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_moved_page_takes_everything_along_and_back(api: Api, settings: Settings) -> None:
+    """The recording, the conversation and what can be undone belong to it."""
+    api.tick(NAME, "i1", True)
+    home = settings.data_dir / "calls" / NAME
+    (home / "me.wav").write_bytes(b"sound")
+    before = files_of(home)
+    assert api.move_page(NAME, "personal") == {}
+    assert "error" in api.open(NAME) and not home.exists()
+    api.switch_mode("personal")
+    page = api.open(NAME)["page"]
+    assert [note["group"] for note in page["notes"]] == ["To learn", "Decided"]
+    assert page["can_undo"] and page["lines"]
+    assert api.pages()["pages"][0]["about"].startswith("Launch <b>.")
+    assert api.move_page(NAME, "work") == {}
+    assert files_of(home) == before
+
+
+def test_copy_and_original_live_and_die_apart(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleting or changing one must never touch the other."""
+    monkeypatch.setattr("callnotes.store.recycle", shutil.rmtree)
+    assert api.copy_page(NAME, "personal") == api.copy_page(NAME, "personal") == {}
+    api.switch_mode("personal")
+    first, second = (page["id"] for page in api.pages()["pages"])
+    assert len({NAME, first, second}) == 3  # events name a page, so names are never shared
+    api.tick(first, "i1", True)
+    assert api.delete(second) == {}
+    api.switch_mode("work")
+    assert not api.open(NAME)["page"]["notes"][0]["content"]["done"]
+    assert api.delete(NAME) == {}
+    api.switch_mode("personal")
+    copied = api.open(first)["page"]
+    assert copied["notes"][0]["content"]["done"] and copied["lines"]
+    assert Store(api._settings).folder(PageId(first)).started is not None
+
+
+def test_moving_never_replaces_a_page(api: Api, settings: Settings) -> None:
+    """One with the same name can come back from the recycle bin."""
+    personal = Store(replace(settings, mode=Mode.PERSONAL))
+    personal.save(Page(NAME, "Another", call=CallInfo("", None, 1)))
+    assert api.move_page(NAME, "personal") == {}
+    assert {info.page.title for info in personal.list() if info.page} == {"Launch", "Another"}
+
+
+def test_page_in_use_stays_where_it_is(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Something is still writing to it, and would not find it any more."""
+    assert "error" in api.move_page(NAME, "work")
+    assert "error" in api.move_page("missing", "personal")
+    monkeypatch.setattr(api, "_asked_page", NAME)
+    assert "Wait for the answer" in api.move_page(NAME, "personal")["error"]
+    monkeypatch.setattr(api._improver, "is_running", lambda _page: True)
+    for answer in (api.move_page(NAME, "personal"), api.copy_page(NAME, "personal")):
+        assert "Wait until the notes" in answer["error"]
+    monkeypatch.setattr(api._improver, "is_running", lambda _page: False)
+    monkeypatch.setattr(api, "_state", object.__new__(InCall))
+    monkeypatch.setattr(InCall, "page", NAME)
+    assert "End the call" in api.move_page(NAME, "personal")["error"]
+    assert Store(api._settings).has_page(NAME)
+
+
+def test_copy_that_fails_leaves_nothing_behind(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such as when the disk is full in the middle of a recording."""
+
+    def fail(_source: Path, target: Path) -> None:
+        """Write a part, and stop."""
+        target.mkdir(parents=True)
+        raise OSError("disk full")
+
+    monkeypatch.setattr("callnotes.store.shutil.copytree", fail)
+    assert "error" in api.copy_page(NAME, "personal")
+    assert not files_of(settings.data_dir / "personal")
+    assert not list((settings.data_dir / "personal").iterdir())
+    assert Store(settings).has_page(NAME)

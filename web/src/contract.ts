@@ -411,6 +411,8 @@ export type Answers = {
   remove_node: PageAnswer;
   undo: PageAnswer;
   delete: Done;
+  move_page: Done;
+  copy_page: Done;
   improve: PageAnswer;
   copy: Done;
   copy_text: Done;

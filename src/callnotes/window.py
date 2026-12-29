@@ -164,6 +164,7 @@ class Api:
         self._audio = ThreadPoolExecutor(1, initializer=_join_windows_audio)
         self._improver = Improver(settings, self._emit, self._try_describe, self.is_in_call)
         self._ask_run = 0
+        self._asked_page: PageId | None = None  # whose request is running
         self._next_settings: Settings | None = None  # saved during a call, used after it
         self._saving = threading.Lock()  # each save reads the file and writes it again
 
@@ -391,11 +392,26 @@ class Api:
     def delete(self, page: object) -> Done:
         """Move a page to the recycle bin."""
         name = _page_id(page)
-        self._refuse_while_improving(name)
-        state = self._state
-        if isinstance(state, InCall) and state.page == name:
-            raise CallNotesError("End the call first.")
+        self._refuse_while_in_use(name)
         self._store.delete(name)
+        return Done()
+
+    @_safe
+    def move_page(self, page: object, mode: object) -> Done:
+        """Take a page to the other mode, where it is found from now on."""
+        name, other = _page_id(page), self._other_store(_mode(mode))
+        self._refuse_while_in_use(name)
+        if self._asked_page == name:  # its answer would find no page
+            raise CallNotesError("Wait for the answer, or press Stop.")
+        self._describe_files_again(other, self._store.move(name, other))
+        return Done()
+
+    @_safe
+    def copy_page(self, page: object, mode: object) -> Done:
+        """Make an independent copy of a page in the other mode."""
+        name, other = _page_id(page), self._other_store(_mode(mode))
+        self._refuse_while_in_use(name)
+        self._describe_files_again(other, self._store.copy(name, other))
         return Done()
 
     @_safe
@@ -431,6 +447,7 @@ class Api:
         self._idle()
         self._ask_run += 1
         mine = self._ask_run
+        self._asked_page = name
         threading.Thread(
             target=self._run_ask, args=(mine, name, words, block), daemon=True
         ).start()
@@ -440,6 +457,7 @@ class Api:
     def stop_ask(self) -> Done:
         """Ignore the request that is running. Its answer will not appear."""
         self._ask_run += 1
+        self._asked_page = None
         return Done()
 
     @_safe
@@ -620,6 +638,9 @@ class Api:
             log.unexpected(logging.getLogger("callnotes"), "ask", e)
             if mine == self._ask_run:
                 self._emit(AskFailedEvent("That did not work. Try again."))
+        finally:
+            if mine == self._ask_run:
+                self._asked_page = None
 
     def _idle(self) -> Idle:
         """Return the idle state, or fail during a call."""
@@ -770,6 +791,26 @@ class Api:
         """Protect a page whose notes are being made."""
         if self._improver.is_running(page):
             raise CallNotesError("Wait until the notes are ready.")
+
+    def _refuse_while_in_use(self, page: PageId) -> None:
+        """Protect a page whose files are being written, by a pass or by its own call."""
+        self._refuse_while_improving(page)
+        state = self._state
+        if isinstance(state, InCall) and state.page == page:
+            raise CallNotesError("End the call first.")
+
+    def _other_store(self, mode: Mode) -> Store:
+        """Return the pages of the other mode."""
+        if mode is self.mode:
+            raise CallNotesError("This page is there already.")
+        return Store(replace(self._settings, mode=mode))
+
+    def _describe_files_again(self, store: Store, page: PageId) -> None:
+        """Write the text files with the headings of their new mode. The page is there
+        already, so a problem with them is no reason to say that this failed."""
+        with suppress(CallNotesError, OSError):
+            if store.info(page).kind is Kind.PAGE:
+                self._write_files(store, page)
 
     def _describe(self, page: PageId) -> PageAnswer:
         """Describe a page and whether its notes are being improved."""

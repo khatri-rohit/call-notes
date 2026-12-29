@@ -5,6 +5,7 @@ from it and never read back, except for calls from before page.json.
 """
 
 import json
+import shutil
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -33,6 +34,8 @@ from callnotes.storage import CALLS, PAGES, Call, write_atomic
 T = TypeVar("T")
 _PAGE_LOCK = threading.RLock()
 _TRANSCRIPT_LOCK = threading.Lock()  # lines and changes come from different threads
+_COPY_LOCK = threading.Lock()  # its own, because a long recording must not hold up a call
+_UNFINISHED_COPY = "unfinished-copy"  # beside calls and pages, so it is never listed
 
 TRANSCRIPT_VERSION = 1
 TRANSCRIPT_HEADING = "\n## Transcript\n"
@@ -62,6 +65,7 @@ class Store:
     def __init__(self, settings: Settings) -> None:
         """Use the data folder from the settings. Nothing is created until a page is saved."""
         self._mode = settings.mode
+        self._root = settings.mode_dir
         self._calls = settings.mode_dir / CALLS
         self._pages = settings.mode_dir / PAGES
 
@@ -228,6 +232,48 @@ class Store:
             raise CallNotesError(f"There is no page called {page}.")
         recycle(folder)
 
+    def move(self, page: PageId, to: "Store") -> PageId:
+        """Take a page to another mode with everything that belongs to it: recording,
+        conversation and history. Windows moves the whole folder or nothing."""
+        with _PAGE_LOCK, _TRANSCRIPT_LOCK:
+            source = self._existing(page)
+            name = page if to._is_free(page) else _free_name(page, self, to)
+            target = to._place_for(source, name)
+            source.rename(target)
+            return name
+
+    def copy(self, page: PageId, to: "Store") -> PageId:
+        """Make a second page in another mode. Nothing is shared, so changing or deleting one
+        never touches the other. Its name is new in both modes, so they are never mixed up."""
+        with _COPY_LOCK:
+            source = self._existing(page)
+            draft = to._root / _UNFINISHED_COPY
+            shutil.rmtree(draft, ignore_errors=True)  # of a copy that was cut off
+            try:
+                shutil.copytree(source, draft)
+                name = _free_name(page, self, to)
+                draft.rename(to._place_for(source, name))
+            finally:
+                shutil.rmtree(draft, ignore_errors=True)
+            return name
+
+    def _existing(self, page: PageId) -> Path:
+        """Return the folder of a page, or fail if it is gone."""
+        folder = self.folder(page).folder
+        if not folder.is_dir():
+            raise CallNotesError("This page no longer exists.")
+        return folder
+
+    def _is_free(self, name: PageId) -> bool:
+        """Whether no page of this mode has this name."""
+        return not any((root / name).exists() for root in (self._calls, self._pages))
+
+    def _place_for(self, source: Path, name: PageId) -> Path:
+        """Say where a page from another mode goes: calls to calls, and pages to pages."""
+        root = self._calls if source.parent.name == CALLS else self._pages
+        root.mkdir(parents=True, exist_ok=True)
+        return root / name
+
     def load_changes(self, page: PageId) -> Sequence[Change]:
         """Read which devices were changed during the call."""
         path = self.folder(page).transcript_data
@@ -299,6 +345,14 @@ class Store:
             return replace(page_from_data(folder, data), mode=self._mode)
 
         return _read(path, convert)
+
+
+def _free_name(page: PageId, *stores: Store) -> PageId:
+    """Add the first number that makes the name of a page new in all these stores."""
+    number = 2
+    while not all(store._is_free(PageId(f"{page}-{number}")) for store in stores):
+        number += 1
+    return PageId(f"{page}-{number}")
 
 
 def _searchable(folder: Call, info: PageInfo) -> str:

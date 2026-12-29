@@ -44,9 +44,10 @@ class Call:
 
     @property
     def started(self) -> datetime | None:
-        """When the call started, or None if the folder was given another name."""
+        """When the call started, or None if the folder was given another name. A copy has a
+        number after the time."""
         try:
-            return datetime.strptime(self.name, NAME_FORMAT)
+            return datetime.strptime(self.name[:STAMP_LENGTH], NAME_FORMAT)
         except ValueError:
             return None
 

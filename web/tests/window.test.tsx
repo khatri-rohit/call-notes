@@ -557,3 +557,36 @@ test("a personal page without a lesson takes ideas and things to learn", async (
   await edit(screen.getByLabelText("New note"), "Yield: pauses");
   expect(asked("add_note")).toEqual([["c1", "Yield: pauses"]]);
 });
+
+test("a page is moved once, and the list is shown", async () => {
+  await openPage();
+  let finish = (_: Record<string, never>) => {};
+  answers.move_page = () =>
+    new Promise<Record<string, never>>((done) => {
+      finish = done;
+    });
+  fireEvent.click(button("Move to Personal"));
+  fireEvent.click(button("Move to Personal"));
+  await act(async () => finish({}));
+  await screen.findByText("Moved to Personal");
+  await screen.findByRole("button", { name: "Start" });
+  expect(asked("move_page")).toEqual([["c1", "personal"]]);
+});
+
+test("a copied or refused page stays open", async () => {
+  answers.current_mode = () => ({ mode: "personal" });
+  await openPage(makePage({ mode: "personal" }));
+  answers.copy_page = () => ({});
+  fireEvent.click(button("Copy to Work"));
+  await screen.findByText("Copied to Work");
+  expect(asked("copy_page")).toEqual([["c1", "work"]]);
+  answers.move_page = () => ({ error: "Wait until the notes are ready." });
+  fireEvent.click(button("Move to Work"));
+  await screen.findByText("Wait until the notes are ready.");
+  expect(text()).toContain("Send Q&A");
+});
+
+test("a topic that was moved to Work still shows its notes", async () => {
+  await openPage(makePage({ is_call: false }));
+  expect(notes().map((note) => note.textContent)).toEqual(["Send Q&A"]);
+});

@@ -122,6 +122,11 @@ and the chosen app of one never show in the other. You cannot switch while recor
 - Ask for an explanation, a study plan or a diagram in the line. Here the model may use what it knows, so
   check what matters. In Work it only uses your page.
 
+**Move to Personal** and **Copy to Personal** are at the bottom of every page, and **Move to Work** and
+**Copy to Work** in the other mode. The recording, the conversation and the history go along. A copy is
+separate: changing or deleting one never touches the other. Notes stay as they are; **Improve again** makes
+them new in the style of the mode they are in now.
+
 Personal pages are in the `personal` folder of your data folder. The commands below only see Work, so
 `clean` never deletes personal pages.
 

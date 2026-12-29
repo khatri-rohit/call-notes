@@ -731,7 +731,8 @@ th.new {
 }
 .foot {
     display: flex;
-    gap: 26px;
+    flex-wrap: wrap;
+    gap: 0 26px;
     margin-top: 44px;
 }
 .foot button,

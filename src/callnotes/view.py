@@ -206,7 +206,7 @@ def about(info: PageInfo) -> str:
             page = info.page or Page(info.id)
             said = "".join(text for text, _ in report.opening(page))
             blocks = ", ".join(block.title for block in page.blocks if block.title)
-            return said or blocks or ("No notes yet" if page.call else "")
+            return said or blocks or ("No notes yet" if page.call and not page.notes else "")
         case Kind.TEXT:
             return "Older notes, text only"
         case Kind.UNFINISHED:
