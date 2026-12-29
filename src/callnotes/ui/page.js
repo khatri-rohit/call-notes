@@ -4,7 +4,9 @@ const blockOf = (id) => s.page?.blocks?.find((b) => b.id === id);
 const chosen = () => blockOf(s.sel);
 const shellOf = (id) => $(`[data-b="${CSS.escape(id)}"]`);
 const canAsk = () =>
-    s.view === "page" && s.page.state === "page" && !isLive() && !s.busy;
+    s.view === "page" && s.page.state === "page" && !isLive() && s.line.kind === "ready";
+/* Whether an answer is on its way, so that the page must not change under it. */
+const isWaiting = () => ["transcribing", "asking"].includes(s.line.kind);
 const amount = (v) =>
     Number(v).toLocaleString("en", { maximumFractionDigits: 2 });
 
@@ -107,29 +109,37 @@ function drawLine() {
         return;
     }
     if (isLive()) return drawLiveLine();
-    if (s.hearing) {
+    if (s.line.kind === "listening") {
         bar.innerHTML =
             '<div class="wrap"><button id="talk" class="rec">Listening</button><div class="hear" aria-live="polite"></div></div>';
-        $(".hear").textContent = HOW_TO_END[s.hearing];
+        $(".hear").textContent = s.draft
+            ? `${s.draft} …`
+            : HOW_TO_END[s.line.end];
         return;
     }
-    if (s.busy) {
-        bar.innerHTML = `<div class="wrap"><span class="state">Working on it</span><span class="busy">${esc(s.busy)}</span><button id="stop">Stop</button></div>`;
+    if (isWaiting()) {
+        const [doing, text] =
+            s.line.kind === "asking"
+                ? ["Working on it", s.line.text]
+                : ["Writing what you said", s.draft];
+        bar.innerHTML = `<div class="wrap"><span class="state">${doing}</span><span class="busy">${esc(text)}</span><button id="stop">Stop</button></div>`;
         return;
     }
-    const b = chosen(),
-        n = b?.nodes?.find((n) => n.id === s.node);
+    const b = chosen();
     const hint = b
         ? `Change ${b.title ? b.title.toLowerCase() : "this text"}`
         : s.page.is_call
           ? "Ask for a message, a diagram, anything"
           : "Write, or ask for a table or a diagram";
-    bar.innerHTML = `<div class="wrap"><button id="talk" title="Hold it, or click to start and to finish. Then Enter to send. Or hold Ctrl + Space">Speak</button><input id="say" autocomplete="off" value="${n ? esc(n.label) : ""}" aria-label="Ask for something, or write" placeholder="${esc(hint)}"><button id="send">Enter</button><span class="state"></span>${b ? '<button id="cut">Remove</button>' : ""}</div>`;
+    bar.innerHTML = `<div class="wrap"><button id="talk" title="Hold it, or click to start and to finish. Then Enter to send. Or hold Ctrl + Space">Speak</button><input id="say" autocomplete="off" value="${esc(s.draft)}" aria-label="Ask for something, or write" placeholder="${esc(hint)}"><button id="send">Enter</button><span class="state"></span>${b ? '<button id="cut">Remove</button>' : ""}</div>`;
     drawState();
 }
+addEventListener("input", (e) => {
+    if (e.target.id === "say") s.draft = e.target.value;
+});
 function drawState() {
     const e = $(".meta.state") ?? $("#line .state");
-    if (e && !s.busy)
+    if (e && !isWaiting())
         e.textContent = s.page?.is_improving
             ? s.page.progress || "Improving from the full recording"
             : "";
@@ -162,39 +172,27 @@ async function ask(text) {
     text = text.trim();
     if (!text || !canAsk()) return;
     if (s.node) return change("rename_node", s.sel, s.node, text);
-    const isStill = hold(),
-        old = chosen(),
-        target = s.sel;
-    s.busy = text;
-    s.askTarget = target;
-    s.askOld = old;
+    const asking = { kind: "asking", text, target: s.sel, old: chosen() };
+    s.draft = text; // kept until the answer is there
+    s.line = asking;
     drawLine();
-    const started = await api("ask", s.page.id, text, target);
-    if (!started && isStill()) {
-        s.busy = "";
+    const started = await api("ask", s.page.id, text, asking.target);
+    if (!started && s.line === asking) {
+        s.line = READY;
         drawLine();
-        $("#say").value = text;
     }
 }
 
 function hearAsked(event) {
-    if (!s.busy) return;
-    const text = s.busy,
-        target = s.askTarget,
-        old = s.askOld;
-    s.busy = "";
-    s.askTarget = s.askOld = null;
+    if (s.line.kind !== "asking") return;
+    const { target, old } = s.line;
+    s.line = READY;
     if (event.error) {
         toast(event.error, 7000);
-        drawLine();
-        if ($("#say")) $("#say").value = text;
-        return;
+        return drawLine();
     }
-    if (!event.page) {
-        drawLine();
-        if ($("#say")) $("#say").value = text;
-        return;
-    }
+    if (!event.page) return drawLine();
+    s.draft = "";
     s.changed = event.changed
         ? { id: event.changed, old: target ? old : null }
         : null;
@@ -218,40 +216,41 @@ const HOW_TO_END = {
     hold: "Let go when you are done",
     click: "Press again when you are done",
 };
-let spoken; // the running start, so that letting go early waits for it
-async function listen(how = "hold") {
-    if (s.hearing || !canAsk()) return;
-    s.hearing = how;
+async function listen() {
+    if (!canAsk()) return;
+    const started = api("listen");
+    s.line = { kind: "listening", end: "hold", started };
     drawLine();
-    spoken = api("listen");
-    if (!(await spoken)) {
-        s.hearing = "";
+    if (!(await started) && s.line.started === started) {
+        s.line = READY;
         drawLine();
     }
 }
+/* Letting go early waits until the microphone is open. */
 async function heard() {
-    if (!s.hearing) return;
-    if (!(await spoken) || !s.hearing) return;
-    s.hearing = "";
-    s.busy = "Listening to what you said";
+    const { started } = s.line;
+    if (!(await started) || s.line.started !== started) return;
+    const transcribing = { kind: "transcribing" };
+    s.line = transcribing;
     drawLine();
-    const isStill = hold(),
-        a = await api("heard");
-    if (!isStill()) return;
-    s.busy = "";
+    // The name of a box is replaced, unless you changed it already.
+    const label = s.node && nodeOf(s.sel, s.node)?.label;
+    const a = await api("heard", s.draft === label ? "" : s.draft);
+    if (s.line !== transcribing) return; // stopped, or another page is open
+    s.line = READY;
+    if (a?.text) s.draft = a.text;
     drawLine();
     if (!a) return;
     if (!a.text) return toast("Nothing was heard. Try again, or type.");
     const say = $("#say");
-    if (say) {
-        say.value = a.text;
-        say.focus();
-    }
+    say.focus();
+    say.setSelectionRange(say.value.length, say.value.length);
+    say.scrollLeft = say.scrollWidth;
 }
 let pressedAt = 0;
 addEventListener("pointerdown", (e) => {
     if (e.target.closest("#talk")) {
-        if (s.hearing) return heard();
+        if (s.line.kind === "listening") return heard();
         pressedAt = Date.now();
         return listen();
     }
@@ -259,10 +258,10 @@ addEventListener("pointerdown", (e) => {
 });
 /* A long press ends when it is let go. A short one listens until the next. */
 addEventListener("pointerup", () => {
-    if (s.hearing && pressedAt) {
+    if (s.line.kind === "listening" && pressedAt) {
         if (Date.now() - pressedAt > 400) heard();
         else {
-            s.hearing = "click";
+            s.line = { ...s.line, end: "click" };
             drawLine();
         }
     }
@@ -277,6 +276,7 @@ async function change(method, ...args) {
     if (!isStill()) return null;
     if (a) {
         s.page = a.page;
+        if (s.node) s.draft = "";
         s.node = null;
         s.changed = null;
         if (!chosen()) s.sel = null;
@@ -285,8 +285,15 @@ async function change(method, ...args) {
     return a;
 }
 const undo = () => change("undo");
+const nodeOf = (id, node) =>
+    s.page.blocks
+        .find((b) => b.id === id)
+        ?.nodes?.find((n) => n.id === node);
 function pick(id, node = null) {
     if (s.sel === id && s.node === node) return;
+    // A chosen box has its name in the line. A request stays when you point at a block.
+    if (node) s.draft = nodeOf(id, node)?.label ?? "";
+    else if (s.node) s.draft = "";
     Object.assign(s, { sel: id, node });
     $$(".blk").forEach((e) => e.classList.toggle("sel", e.dataset.b === id));
     $$(".node").forEach((g) =>
@@ -297,7 +304,7 @@ function pick(id, node = null) {
                 g.closest(".blk").dataset.b === id,
         ),
     );
-    if (!isLive() && !s.busy && !s.hearing) drawLine();
+    if (canAsk()) drawLine();
     if (node) $("#say")?.select();
 }
 const cut = () =>
@@ -367,7 +374,7 @@ addEventListener("focusout", async (e) => {
 });
 /* The full pass can end while the user types. Its page is shown afterwards. */
 function waitingPage() {
-    if (s.waiting && s.waiting.id === s.page?.id && !s.busy) {
+    if (s.waiting && s.waiting.id === s.page?.id && !isWaiting()) {
         s.page = s.waiting;
         redraw();
     }

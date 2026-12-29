@@ -92,7 +92,8 @@ After **End call**, the notes are made again from the full recording. Then you c
   name. The app never changes a note that you touched,
 - ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
   a chart. Type it and press **Enter**. Or press **Speak**, say it, press again, then Enter.
-  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter.
+  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter. Speak
+  again to go on: the new words are added to what is there.
   **Stop** drops a request that is taking too long,
 - click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
 - go back with **Undo** or Ctrl + Z.

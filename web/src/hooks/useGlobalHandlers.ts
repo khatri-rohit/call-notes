@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useApp } from "../context/AppContext";
+import { isWaiting } from "../context/state";
+import { useSpeaking } from "./useSpeaking";
 import { keyValue, settingsValues } from "../lib/settings";
 import { api } from "../lib/api";
 import type { PageJson, SettingsJson } from "../vite-env.d";
@@ -29,14 +31,8 @@ export function useGlobalHandlers() {
     redraw,
     setScrollPreserve,
   } = app;
-  const spokenRef = useRef<Promise<Record<string, unknown> | null> | null>(null);
-  const pressedAt = useRef(0);
+  const speaking = useSpeaking();
   const deleteSure = useRef<Map<HTMLElement, ReturnType<typeof setTimeout>>>(new Map());
-
-  const hold = () => {
-    const asked = state.page?.id;
-    return () => state.page?.id === asked;
-  };
 
   useEffect(() => {
     const onClick = async (e: MouseEvent) => {
@@ -207,33 +203,6 @@ export function useGlobalHandlers() {
   ]);
 
   useEffect(() => {
-    const listen = async (how: "hold" | "click" = "hold") => {
-      if (state.hearing || !canAsk()) return;
-      patch({ hearing: how });
-      spokenRef.current = api("listen", toast);
-      if (!(await spokenRef.current)) patch({ hearing: "" });
-    };
-
-    const heard = async () => {
-      if (!state.hearing) return;
-      if (!(await spokenRef.current) || !state.hearing) return;
-      patch({ hearing: "", busy: "Listening to what you said" });
-      const isStill = hold();
-      const a = await api("heard", toast);
-      if (!isStill()) return;
-      patch({ busy: "" });
-      if (!a) return;
-      if (!a.text) {
-        toast("Nothing was heard. Try again, or type.");
-        return;
-      }
-      const say = document.getElementById("say") as HTMLInputElement | null;
-      if (say) {
-        say.value = String(a.text);
-        say.focus();
-      }
-    };
-
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (e.key === "Escape" && document.getElementById("now")) {
@@ -242,7 +211,7 @@ export function useGlobalHandlers() {
       }
       if (e.code === "Space" && e.ctrlKey && canAsk()) {
         e.preventDefault();
-        if (!e.repeat) void listen();
+        if (!e.repeat) void speaking.listen();
         return;
       }
       if (t.isContentEditable) {
@@ -279,8 +248,8 @@ export function useGlobalHandlers() {
       if (t.id === "talk" && (e.key === " " || e.key === "Enter")) {
         e.preventDefault();
         if (!e.repeat) {
-          if (state.hearing) void heard();
-          else void listen();
+          if (state.line.kind === "listening") void speaking.heard();
+          else void speaking.listen();
         }
         return;
       }
@@ -365,9 +334,10 @@ export function useGlobalHandlers() {
     const onKeyUp = (e: KeyboardEvent) => {
       if (
         (e.code === "Space" || e.key === "Control") &&
-        state.hearing === "hold"
+        state.line.kind === "listening" &&
+        state.line.end === "hold"
       )
-        void heard();
+        void speaking.heard();
     };
 
     document.addEventListener("keydown", onKeyDown);
@@ -380,56 +350,16 @@ export function useGlobalHandlers() {
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest("#talk")) {
-        if (state.hearing) {
-          void (async () => {
-            if (!(await spokenRef.current) || !state.hearing) return;
-            patch({ hearing: "", busy: "Listening to what you said" });
-            const a = await api("heard", toast);
-            patch({ busy: "" });
-            if (a?.text) {
-              const say = document.getElementById("say") as HTMLInputElement | null;
-              if (say) {
-                say.value = String(a.text);
-                say.focus();
-              }
-            }
-          })();
-          return;
-        }
-        pressedAt.current = Date.now();
-        patch({ hearing: "hold" });
-        spokenRef.current = api("listen", toast);
-        return;
-      }
+      if ((e.target as HTMLElement).closest("#talk")) speaking.press();
     };
-    const onPointerUp = () => {
-      if (state.hearing && pressedAt.current) {
-        if (Date.now() - pressedAt.current > 400) {
-          void (async () => {
-            if (!(await spokenRef.current)) return;
-            patch({ hearing: "", busy: "Listening to what you said" });
-            const a = await api("heard", toast);
-            patch({ busy: "" });
-            if (a?.text) {
-              const say = document.getElementById("say") as HTMLInputElement | null;
-              if (say) {
-                say.value = String(a.text);
-                say.focus();
-              }
-            }
-          })();
-        } else patch({ hearing: "click" });
-      }
-      pressedAt.current = 0;
-    };
+    const onPointerUp = () => speaking.release();
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("pointerup", onPointerUp);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("pointerup", onPointerUp);
     };
-  }, [state.hearing, patch, toast]);
+  });
 
   useEffect(() => {
     const onChange = async (e: Event) => {
@@ -496,7 +426,7 @@ export function useGlobalHandlers() {
     };
 
     const waitingPage = () => {
-      if (state.waiting && state.waiting.id === state.page?.id && !state.busy) {
+      if (state.waiting && state.waiting.id === state.page?.id && !isWaiting(state.line)) {
         patch({ page: state.waiting, waiting: null });
         redraw();
       } else patch({ waiting: null });

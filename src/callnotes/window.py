@@ -43,7 +43,7 @@ from callnotes.config import (
 from callnotes.improver import Improver
 from callnotes.models import BlockId, CallNotesError, NoteId, Page, PageId
 from callnotes.pipeline import Stage, SummarizingPart, Transcribed
-from callnotes.session import Idle, InCall, Picked, Speech, describe
+from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
 from callnotes.storage import NAME_FORMAT, call_info
 from callnotes.store import Kind, PageInfo, Store
 from callnotes.view import Data, list_view, page_view, start_view
@@ -432,9 +432,11 @@ class Api:
         return {"ok": True, "text": "The notes model answered."}
 
     @_safe
-    def heard(self) -> Data:
-        """Stop listening, and return the words. Whisper may still be starting, so this
-        waits off the audio thread: Start must not wait behind it."""
+    def heard(self, before: object = "") -> Data:
+        """Stop listening, and return the words added to those before, or "" if nothing was
+        heard. Whisper may still be starting, so this waits off the audio thread: Start must
+        not wait behind it."""
+        so_far = _text(before)
 
         def take() -> Speech | None:
             """Close the microphone on the thread that owns the audio devices."""
@@ -442,7 +444,8 @@ class Api:
             return speech
 
         speech = self._on_audio(take)
-        return {"text": speech.finish() if speech else ""}
+        said = speech.finish() if speech else ""
+        return {"text": add_spoken(so_far, said) if said else ""}
 
     # --- for the program itself, not for the window
 

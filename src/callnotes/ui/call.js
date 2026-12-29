@@ -134,6 +134,7 @@ function fold(talk) {
     $$("[data-n]").forEach((e) => {
         from[e.dataset.n] = e.getBoundingClientRect();
     });
+    if (s.node) s.draft = "";
     Object.assign(s, { talk, open: null, sel: null, node: null });
     draw();
     main.scrollTop = isLive() ? 1e6 : 0;

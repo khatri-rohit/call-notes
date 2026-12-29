@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { mmss, useApp } from "../context/AppContext";
 import { api } from "../lib/api";
 import { esc } from "../lib/utils";
+import { READY, isWaiting, type LineState } from "../context/state";
 import { UsingPanel } from "./StartSentence";
 
 const HOW_TO_END = {
@@ -98,7 +99,8 @@ export function FooterLine() {
     );
   }
 
-  if (state.hearing) {
+  const line = state.line;
+  if (line.kind === "listening") {
     return (
       <footer id="line">
         <div className="wrap">
@@ -106,28 +108,27 @@ export function FooterLine() {
             Listening
           </button>
           <div className="hear" aria-live="polite">
-            {HOW_TO_END[state.hearing]}
+            {state.draft ? `${state.draft} …` : HOW_TO_END[line.end]}
           </div>
         </div>
       </footer>
     );
   }
 
-  if (state.busy) {
+  if (isWaiting(line)) {
     return (
       <footer id="line">
         <div className="wrap">
-          <span className="state">Working on it</span>
-          <span className="busy">{esc(state.busy)}</span>
+          <span className="state">
+            {line.kind === "asking" ? "Working on it" : "Writing what you said"}
+          </span>
+          <span className="busy">{line.kind === "asking" ? line.text : state.draft}</span>
           <button
             type="button"
             id="stop"
             onClick={() => {
-              const text = state.busy;
-              patch({ busy: "" });
-              void api("stop_ask", toast);
-              const say = document.getElementById("say") as HTMLInputElement | null;
-              if (say) say.value = text;
+              patch({ line: READY });
+              if (line.kind === "asking") void api("stop_ask", toast);
             }}
           >
             Stop
@@ -138,7 +139,6 @@ export function FooterLine() {
   }
 
   const b = p.blocks.find((x) => x.id === state.sel);
-  const n = b?.nodes?.find((node) => node.id === state.node);
   const hint = b
     ? `Change ${b.title ? b.title.toLowerCase() : "this text"}`
     : p.is_call
@@ -154,13 +154,14 @@ export function FooterLine() {
         <input
           id="say"
           autoComplete="off"
-          defaultValue={n?.label ?? ""}
+          value={state.draft}
+          onChange={(e) => patch({ draft: e.currentTarget.value })}
           aria-label="Ask for something, or write"
           placeholder={hint}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              void askLine(e.currentTarget.value);
+              void askLine();
             }
             if (e.key === "Escape") {
               e.currentTarget.blur();
@@ -171,10 +172,7 @@ export function FooterLine() {
         <button
           type="button"
           id="send"
-          onClick={() => {
-            const say = document.getElementById("say") as HTMLInputElement | null;
-            if (say) void askLine(say.value);
-          }}
+          onClick={() => void askLine()}
         >
           Enter
         </button>
@@ -190,23 +188,17 @@ export function FooterLine() {
     </footer>
   );
 
-  async function askLine(text: string) {
+  async function askLine() {
     const page = state.page;
     if (!page) return;
-    text = text.trim();
+    const text = state.draft.trim();
     if (!text || !canAsk()) return;
     if (state.node && state.sel)
       return void change("rename_node", state.sel, state.node, text);
-    patch({
-      busy: text,
-      askTarget: state.sel,
-      askOld: b ?? null,
-    });
+    // The draft is kept until the answer is there.
+    const asking: LineState = { kind: "asking", text, target: state.sel, old: b ?? null };
+    patch({ line: asking });
     const started = await api("ask", toast, page.id, text, state.sel);
-    if (!started) {
-      patch({ busy: "", askTarget: null, askOld: null });
-      const say = document.getElementById("say") as HTMLInputElement | null;
-      if (say) say.value = text;
-    }
+    if (!started) patch((s) => (s.line === asking ? { line: READY } : {}));
   }
 }

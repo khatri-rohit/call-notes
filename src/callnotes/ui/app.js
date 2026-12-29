@@ -16,6 +16,13 @@ const main = $("main"),
     root = $("#p"),
     bar = $("#line");
 
+/* What the line at the bottom does. It is exactly one of these at a time:
+   {kind: "ready"}
+   {kind: "listening", end: "hold" | "click", started}   started: whether the microphone opened
+   {kind: "transcribing"}
+   {kind: "asking", text, target, old}                   target, old: the block that changes */
+const READY = { kind: "ready" };
+
 const s = {
     view: "", // 'start' or 'page'
     start: null, // what can be recorded
@@ -29,8 +36,8 @@ const s = {
     sel: null,
     node: null, // the chosen block, and the box in it
     changed: null, // {id, old}: the block that a request just changed
-    busy: "", // the request that the model works on
-    hearing: "", // how a spoken request ends: 'hold', 'click' or 'keys'. '' when not listening
+    line: READY,
+    draft: "", // the text in the line. It stays while you speak, wait or point at a block
     trouble: "", // what is wrong with the recording
     caption: null, // {speaker, text} of what is said now, for a few seconds
     status: "", // lasting line/notes problem from Python
@@ -143,7 +150,8 @@ function openPage(page, more = {}) {
             sel: null,
             node: null,
             changed: null,
-            busy: "",
+            line: READY,
+            draft: "",
             fresh: new Set(),
         },
         more,
@@ -283,7 +291,7 @@ function receive(event) {
             if (event.changed) s.passIds = event.changed;
             if (
                 isOpen &&
-                !s.busy &&
+                !isWaiting() &&
                 !document.activeElement?.isContentEditable
             ) {
                 s.page = event.page;
@@ -363,11 +371,10 @@ addEventListener("click", async (e) => {
         case "send":
             return sendLine();
         case "stop": {
-            const text = s.busy;
-            s.busy = "";
+            const wasAsking = s.line.kind === "asking";
+            s.line = READY;
             drawLine();
-            if ($("#say")) $("#say").value = text;
-            return api("stop_ask");
+            return wasAsking && api("stop_ask");
         }
     }
     const owed = on(".owed [data-task]");
@@ -428,7 +435,7 @@ addEventListener("keydown", (e) => {
     }
     if (t.id === "talk" && (e.key === " " || e.key === "Enter")) {
         e.preventDefault();
-        if (!e.repeat) s.hearing ? heard() : listen();
+        if (!e.repeat) s.line.kind === "listening" ? heard() : listen();
         return;
     }
     if (e.key === "Escape" && s.adding != null) {
@@ -472,7 +479,7 @@ addEventListener("keydown", (e) => {
         $("#say")?.focus();
 });
 addEventListener("keyup", (e) => {
-    if ((e.code === "Space" || e.key === "Control") && s.hearing === "hold")
+    if ((e.code === "Space" || e.key === "Control") && s.line.end === "hold")
         heard();
 });
 

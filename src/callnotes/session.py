@@ -22,6 +22,12 @@ from callnotes.store import Store
 from callnotes.transcription import transcribe_piece
 
 MAX_SPEECH_SECONDS = 120
+# A sentence that goes on after a breath begins with one of these, in English or Hinglish.
+_GOING_ON = frozenset(
+    "and or but so then also plus with without including like such as than that which who "
+    "where when while because since if unless until to for from in on at of by into between "
+    "before after through aur ya phir lekin kyunki toh jo jisme ki ke ka mein".split()
+)
 
 Event = live.Event | audio.Event
 
@@ -54,6 +60,21 @@ def describe(event: audio.Event) -> str:
         case audio.Failed(speaker, reason):
             who = "your microphone" if speaker is Speaker.ME else "the other side"
             return f"Recording of {who} stopped: {reason}. What was recorded is kept."
+
+
+def add_spoken(before: str, said: str) -> str:
+    """Add what was just said to what is in the line already. A request often takes a few
+    breaths, and Whisper writes each as a sentence of its own, so one that goes on is joined.
+    """
+    before = before.rstrip().removesuffix("...").removesuffix("…")
+    said = said.strip()
+    if not before or not said:
+        return before or said
+    is_question = before.endswith(("?", "!"))
+    if said.split()[0].strip(",").lower() in _GOING_ON and not is_question:
+        before = before.removesuffix(".")
+        said = said[0].lower() + said[1:]
+    return f"{before} {said}"
 
 
 def find_app(name: str) -> apps.App:

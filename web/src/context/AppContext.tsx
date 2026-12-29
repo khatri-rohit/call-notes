@@ -14,7 +14,10 @@ import { api } from "../lib/api";
 import { calm, cap, mmss } from "../lib/utils";
 import type { AppEvent, PageJson, StartJson } from "../vite-env.d";
 import {
+  READY,
+  chosenLabel,
   initialState,
+  isWaiting,
   type AppState,
   type CallMeta,
   type ChangedMeta,
@@ -164,7 +167,8 @@ export function AppProvider({
         sel: null,
         node: null,
         changed: null,
-        busy: "",
+        line: READY,
+        draft: "",
         fresh: new Set(),
         ...extra,
       }));
@@ -190,6 +194,7 @@ export function AppProvider({
         setState((s) => ({
           ...s,
           page: a.page as PageJson,
+          draft: s.node ? "" : s.draft,
           node: null,
           changed: null,
           sel: s.sel && (a.page as PageJson).blocks?.some((b) => b.id === s.sel)
@@ -279,7 +284,13 @@ export function AppProvider({
   const fold = useCallback(
     (talk: boolean) => {
       if (stateRef.current.talk === talk) return;
-      patch({ talk, openWhy: null, sel: null, node: null });
+      patch((s) => ({
+        talk,
+        openWhy: null,
+        draft: s.node ? "" : s.draft,
+        sel: null,
+        node: null,
+      }));
       if (mainRef.current) {
         mainRef.current.scrollTop = isLive() ? 1e6 : 0;
       }
@@ -291,14 +302,20 @@ export function AppProvider({
     (id: string | null, node: string | null = null) => {
       const s = stateRef.current;
       if (s.sel === id && s.node === node) return;
-      patch({ sel: id, node });
+      // A chosen box has its name in the line. A request stays when you point at a block.
+      const draft = node
+        ? (chosenLabel({ page: s.page, sel: id, node }) ?? "")
+        : s.node
+          ? ""
+          : s.draft;
+      patch({ sel: id, node, draft });
     },
     [patch],
   );
 
   const canAsk = useCallback(() => {
     const s = stateRef.current;
-    return s.view === "page" && s.page?.state === "page" && !s.page.is_live && !s.busy;
+    return s.view === "page" && s.page?.state === "page" && !s.page.is_live && s.line.kind === "ready";
   }, []);
 
   const using = useCallback(
@@ -409,8 +426,9 @@ export function AppProvider({
           patch({ status: event.reason || "" });
           return;
         case "asked": {
-          if (!s.busy) return;
-          patch({ busy: "", askTarget: null, askOld: null });
+          if (s.line.kind !== "asking") return;
+          const { target, old } = s.line;
+          patch({ line: READY });
           if (event.error) {
             toast(event.error, 7000);
             return;
@@ -419,7 +437,7 @@ export function AppProvider({
           const changed: ChangedMeta | null = event.changed
             ? {
                 id: String(event.changed),
-                old: s.askOld,
+                old: target ? old : null,
               }
             : null;
           setScrollPreserve();
@@ -428,8 +446,8 @@ export function AppProvider({
             changed,
             page: event.page as PageJson,
             talk: false,
-            sel: st.askTarget ? st.sel : null,
-            busy: "",
+            sel: target ? st.sel : null,
+            draft: "",
           }));
           return;
         }
@@ -482,7 +500,7 @@ export function AppProvider({
           });
           if (
             isOpen &&
-            !s.busy &&
+            !isWaiting(s.line) &&
             !(document.activeElement as HTMLElement | null)?.isContentEditable
           ) {
             setScrollPreserve();

@@ -14,6 +14,30 @@ export type CallMeta = { id: string; app: string; begun: number };
 
 export type ChangedMeta = { id: string; old: BlockJson | null };
 
+/** What the line at the bottom does. It is exactly one of these at a time. */
+export type LineState =
+  | { kind: "ready" }
+  | {
+      kind: "listening";
+      end: "hold" | "click";
+      /** Whether the microphone opened. Letting go early waits for it. */
+      started: Promise<boolean>;
+    }
+  | { kind: "transcribing" }
+  | { kind: "asking"; text: string; target: string | null; old: BlockJson | null };
+
+export const READY: LineState = { kind: "ready" };
+
+/** Whether an answer is on its way, so that the page must not change under it. */
+export const isWaiting = (line: LineState) =>
+  line.kind === "transcribing" || line.kind === "asking";
+
+/** The name of the chosen box of a diagram, if one is chosen. */
+export const chosenLabel = (s: Pick<AppState, "page" | "sel" | "node">) =>
+  s.page?.blocks
+    .find((b) => b.id === s.sel)
+    ?.nodes?.find((n) => n.id === s.node)?.label;
+
 export type AppState = {
   view: View;
   start: StartJson | null;
@@ -27,8 +51,9 @@ export type AppState = {
   sel: string | null;
   node: string | null;
   changed: ChangedMeta | null;
-  busy: string;
-  hearing: "" | "hold" | "click";
+  line: LineState;
+  /** The text in the line. It stays while you speak, wait or point at a block. */
+  draft: string;
   trouble: string;
   caption: { speaker: string; text: string } | null;
   status: string;
@@ -42,8 +67,6 @@ export type AppState = {
   passIds: string[];
   stage: string;
   waiting: PageJson | null;
-  askTarget: string | null;
-  askOld: BlockJson | null;
   livePage: PageJson | null;
   markFlash: boolean;
   usingOpen: boolean;
@@ -68,8 +91,8 @@ export const initialState = (): AppState => ({
   sel: null,
   node: null,
   changed: null,
-  busy: "",
-  hearing: "",
+  line: READY,
+  draft: "",
   trouble: "",
   caption: null,
   status: "",
@@ -83,8 +106,6 @@ export const initialState = (): AppState => ({
   passIds: [],
   stage: "",
   waiting: null,
-  askTarget: null,
-  askOld: null,
   livePage: null,
   markFlash: false,
   usingOpen: false,

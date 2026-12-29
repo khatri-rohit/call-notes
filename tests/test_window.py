@@ -36,7 +36,7 @@ from callnotes.models import (
     requote,
 )
 from callnotes.offer import Area, place
-from callnotes.session import Idle, InCall, describe
+from callnotes.session import Idle, InCall, Speech, add_spoken, describe
 from callnotes.store import Store
 from callnotes.view import Data, day, unheard
 from callnotes.window import MAX_EVENTS, UI, Api, Events
@@ -173,11 +173,11 @@ def test_every_event_and_kind_is_known_to_the_window(
 
 
 def test_spoken_request_waits_for_enter() -> None:
-    """Stopping the microphone puts words in the line. Enter sends them."""
+    """Stopping the microphone only fills the line. Nothing there may send it."""
     page = (UI / "page.js").read_text(encoding="utf-8")
-    assert "ask(a.text)" not in page
-    assert 'id="send"' in page
-    assert "say.value = a.text" in page
+    heard = page.partition("async function heard()")[2].partition("\n}")[0]
+    assert 'api("heard"' in heard
+    assert not re.search(r"\bask\(|sendLine\(|api\(\s*[\"']ask", heard)
 
 
 def test_window_loads_nothing_from_the_internet() -> None:
@@ -469,3 +469,48 @@ def test_scripts_of_the_window_do_not_replace_each_other() -> None:
     ]
     assert len(names) > 50
     assert {name for name in names if names.count(name) > 1} == set()
+
+
+@pytest.mark.parametrize(
+    ("before", "said", "together"),
+    [
+        ("", "Make a table.", "Make a table."),
+        ("Make a table.", "With three plans.", "Make a table with three plans."),
+        ("Make a table with...", "three plans.", "Make a table with three plans."),
+        ("Make a table of", "The three plans.", "Make a table of The three plans."),
+        ("Make a table.", "Priya is the owner.", "Make a table. Priya is the owner."),
+        ("Ek table banao.", "Aur usme price dikhao.", "Ek table banao aur usme price dikhao."),
+        ("Is it ready?", "And who tests it?", "Is it ready? And who tests it?"),
+        ("typed by hand ", "  and spoken.", "typed by hand and spoken."),
+    ],
+)
+def test_speech_goes_on_where_the_line_ends(before: str, said: str, together: str) -> None:
+    """A request takes a few breaths, and a name keeps its capital letter."""
+    assert add_spoken(before, said) == together
+
+
+def test_each_time_you_speak_adds_to_the_line(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When nothing was heard the answer is blank, so the window keeps what it has."""
+    words = ["Make a table.", "With three plans.", "", "And mark the cheapest."]
+
+    class Said(Speech):
+        """A microphone that heard the next words."""
+
+        def __init__(self) -> None:
+            """Open nothing."""
+
+        def finish(self) -> str:
+            """Return what was said."""
+            return words.pop(0)
+
+    line = ""
+    answers = []
+    for _ in range(4):
+        monkeypatch.setattr(api, "_speech", Said())
+        answers.append(api.heard(line)["text"])
+        line = answers[-1] or line
+    assert answers[2] == ""
+    assert line == "Make a table with three plans and mark the cheapest."
+    assert "error" in api.heard(5)
