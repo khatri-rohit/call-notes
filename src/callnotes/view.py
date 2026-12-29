@@ -1,70 +1,83 @@
-"""Describe pages and choices in the plain data that the window shows.
+"""Describe pages and choices in the types that the window shows.
 
 Everything the window displays comes from here, so its code only has to draw.
 """
 
 from collections.abc import Sequence
-from dataclasses import asdict
 from datetime import date, datetime
-from typing import Any
+from typing import Literal
 
 from callnotes import report
 from callnotes.apps import App
 from callnotes.choices import Choice
-from callnotes.codec import page_to_data
-from callnotes.models import Lines, Page, Speaker, Task
-from callnotes.sources import DeviceNames
+from callnotes.contract import (
+    AnyPage,
+    Hit,
+    ListedPage,
+    ListedTask,
+    NotesPage,
+    NoteView,
+    OpenTasks,
+    OtherPage,
+)
+from callnotes.models import Found, Lines, OpenTask, Page, Speaker
 from callnotes.storage import NAME_FORMAT, STAMP_LENGTH, Call, seconds_saved
 from callnotes.store import Kind, PageInfo, Store
 
-Data = dict[str, Any]
+_OTHER_STATES: dict[Kind, Literal["text", "unfinished", "damaged"]] = {
+    Kind.TEXT: "text",
+    Kind.UNFINISHED: "unfinished",
+    Kind.DAMAGED: "damaged",
+}
 FEW_WORDS = 5  # fewer in a whole call mean that this side was not really recorded
 
 
-def page_view(store: Store, info: PageInfo, *, is_live: bool = False) -> Data:
+def page_view(
+    store: Store, info: PageInfo, *, is_live: bool = False, is_improving: bool = False
+) -> AnyPage:
     """Describe one page, of any kind, with its conversation."""
-    folder = store.folder(info.id)
-    view: Data = {
-        "id": info.id,
-        "state": info.kind.name.lower(),
-        "heading": day_and_time(info.id),
-        "when": "",
-        "text": "",
-        "has_audio": has_sound(folder),
-        "is_live": is_live,
-        "can_undo": store.can_undo(info.id),
-    }
-    if info.kind is Kind.TEXT:
-        view["text"] = store.load_text(info.id)
+    has_audio = has_sound(store.folder(info.id))
     if info.page is None:
-        return view
-    page = info.page
-    data = page_to_data(page)
-    seconds = page.call.seconds if page.call else 0
+        return OtherPage(
+            state=_OTHER_STATES[info.kind],
+            id=info.id,
+            heading=day_and_time(info.id),
+            text=store.load_text(info.id) if info.kind is Kind.TEXT else "",
+            has_audio=has_audio,
+            is_improving=is_improving,
+        )
+    page, call = info.page, info.page.call
     lines = store.load_lines(page.id)
-    return view | {
-        "heading": report.heading(page),
-        "title": page.title,
-        "when": day_and_time(page.id),
-        "length": report.format_time(seconds) if seconds else "",
-        "them": page.them,
-        "app": page.call.app if page.call else "",
-        "is_call": page.call is not None,
-        "headings": report.headings(page.them),
-        "opening": report.opening(page),
-        "notes": [
-            note
-            | {
-                "group": report.heading_of(content.content, page.them),
-                "is_task": isinstance(content.content, Task),
-            }
-            for note, content in zip(data["notes"], page.notes, strict=True)
+    return NotesPage(
+        id=page.id,
+        mode=page.mode,
+        heading=report.heading(page),
+        title=page.title,
+        when=day_and_time(page.id),
+        length=report.format_time(call.seconds) if call and call.seconds else "",
+        them=page.them,
+        app=call.app if call else "",
+        is_call=call is not None,
+        is_live=is_live,
+        is_improving=is_improving,
+        has_audio=has_audio,
+        can_undo=store.can_undo(page.id),
+        unheard="" if is_live else unheard(page, lines),
+        headings=report.headings(page.mode, page.them),
+        opening=report.opening(page),
+        notes=[
+            NoteView(
+                note.id,
+                report.heading_of(note.content, page.mode, page.them),
+                note.content,
+                note.quotes,
+            )
+            for note in page.notes
         ],
-        "blocks": data["blocks"],
-        "lines": [asdict(line) for line in lines],
-        "unheard": "" if is_live else unheard(page, lines),
-        "changes": [asdict(change) for change in store.load_changes(page.id)],
-    }
+        blocks=page.blocks,
+        lines=lines,
+        changes=store.load_changes(page.id),
+    )
 
 
 def has_sound(folder: Call) -> bool:
@@ -93,58 +106,59 @@ def unheard(page: Page, lines: Lines) -> str:
     return " ".join(sentences)
 
 
-def list_view(pages: Sequence[PageInfo], today: date) -> list[Data]:
+TASK_DAYS = 14  # older open tasks hide behind "Show older"
+
+
+def tasks_view(tasks: Sequence[OpenTask], today: date, *, older: bool) -> OpenTasks:
+    """Describe open tasks for the start page, yours first."""
+    mine: list[ListedTask] = []
+    theirs: list[ListedTask] = []
+    hidden = 0
+    for task in tasks:
+        made = _made(task.page)
+        if made and (today - made.date()).days >= TASK_DAYS and not older:
+            hidden += 1
+            continue
+        listed = ListedTask(
+            task.page,
+            task.note,
+            task.text,
+            task.deadline,
+            task.heading,
+            day(task.page, today),
+        )
+        (mine if task.owner is Speaker.ME else theirs).append(listed)
+    return OpenTasks(mine, theirs, hidden)
+
+
+def hits_view(hits: Sequence[Found], today: date) -> list[Hit]:
+    """Describe search matches for the start page."""
+    return [Hit(hit.page, hit.text, day(hit.page, today)) for hit in hits]
+
+
+def list_view(pages: Sequence[PageInfo], today: date) -> list[ListedPage]:
     """Describe the list of earlier pages."""
     return [
-        {
-            "id": info.id,
-            "state": info.kind.name.lower(),
-            "day": day(info.id, today),
-            "heading": _short_heading(info),
-            "about": about(info),
-        }
+        ListedPage(info.id, day(info.id, today), _short_heading(info), about(info))
         for info in pages
     ]
 
 
-def start_view(
-    app: Choice,
-    speaker: Choice,
-    microphone: Choice,
-    running: Sequence[App],
-    speakers: DeviceNames,
-    microphones: DeviceNames,
-    is_muted: bool,
-) -> Data:
-    """Describe the sentence on the start page, and the one thing to know about it."""
+def app_hint(app: Choice, running: Sequence[App], *, is_muted: bool) -> tuple[str, bool]:
+    """Say the one thing to know about what is chosen, and whether it is a problem."""
     open_app = next((a for a in running if a.name == app.name), None)
-    names = dict.fromkeys([*([app.name] if app.name else []), *(a.name for a in running)])
     if is_muted:
-        hint, is_problem = "Your microphone is muted in Windows.", True
-    elif app.name and not open_app:
-        hint = f"{app.name} is closed. Start anyway, and it joins when you open it."
-        is_problem = True
-    elif open_app and open_app.is_browser:
-        hint, is_problem = "The sound of every open tab is recorded.", True
-    elif not app.name:
-        hint = (
-            "Everything on that speaker is recorded. Choose the one you hear the call through."
+        return "Your microphone is muted in Windows.", True
+    if not app.name:
+        return (
+            "Everything on that speaker is recorded. Choose the one you hear the call through.",
+            False,
         )
-        is_problem = False
-    else:
-        hint, is_problem = app.reason.value, False
-    return {
-        "app": app.name,
-        "speaker": speaker.name,
-        "microphone": microphone.name,
-        "apps": list(names),
-        "speakers": list(speakers.names),
-        "microphones": list(microphones.names),
-        "default_speaker": speakers.default,
-        "default_microphone": microphones.default,
-        "hint": hint,
-        "is_problem": is_problem,
-    }
+    if open_app is None:
+        return f"{app.name} is closed. Start anyway, and it joins when you open it.", True
+    if open_app.is_browser:
+        return "The sound of every open tab is recorded.", True
+    return app.reason.value, False
 
 
 def _short_heading(info: PageInfo) -> str:
@@ -192,7 +206,7 @@ def about(info: PageInfo) -> str:
             page = info.page or Page(info.id)
             said = "".join(text for text, _ in report.opening(page))
             blocks = ", ".join(block.title for block in page.blocks if block.title)
-            return said or blocks or ("No notes yet" if page.call else "")
+            return said or blocks or ("No notes yet" if page.call and not page.notes else "")
         case Kind.TEXT:
             return "Older notes, text only"
         case Kind.UNFINISHED:

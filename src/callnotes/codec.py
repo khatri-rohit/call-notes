@@ -41,6 +41,7 @@ OLD_SUMMARY = BlockId("summary")  # the summary of a note.json
 def page_to_data(page: Page) -> dict[str, Any]:
     """Write a page as JSON data. page_from_data reads it back."""
     data = asdict(page)
+    del data["mode"]  # the folder says it
     if page.call and page.call.started:
         data["call"]["started"] = page.call.started.isoformat()
     for item, note in zip(data["notes"], page.notes, strict=True):
@@ -69,11 +70,16 @@ def _page_from_data(folder: Call, data: dict[str, Any]) -> Page:
         title=data["title"],
         title_is_mine=data["title_is_mine"],
         them=data["them"],
-        call=CallInfo(
-            call["app"], datetime.fromisoformat(started) if started else None, call["seconds"]
-        )
-        if call
-        else None,
+        call=(
+            CallInfo(
+                call["app"],
+                datetime.fromisoformat(started) if started else None,
+                call["seconds"],
+                call.get("is_final", True),
+            )
+            if call
+            else None
+        ),
         notes=tuple(_note(item) for item in data["notes"]),
         blocks=tuple(_block(item) for item in data["blocks"]),
         revision=int(data["revision"]),

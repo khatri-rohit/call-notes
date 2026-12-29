@@ -1,16 +1,19 @@
 """Tests for making notes, with fixed replies instead of a model. All speech is made up."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from callnotes import llm, update
 from callnotes.config import Settings, load_settings
 from callnotes.models import (
     CallNotesError,
     Decision,
+    Mode,
     Note,
     NoteId,
     Notes,
@@ -102,7 +105,12 @@ def test_note_with_a_wrong_quote_is_kept_but_marks_nothing(line: int, quote: str
 
 def test_changed_deadline_keeps_the_earlier_one_and_both_quotes() -> None:
     """Why? shows both moments. Fields that the model left out stay as they were."""
-    change = {"id": "i1", "deadline": "Wednesday", "line": 3, "quote": "Wednesday is better"}
+    change = {
+        "id": "i1",
+        "deadline": "Wednesday",
+        "line": 3,
+        "quote": "Wednesday is better",
+    }
     task, _ = apply_reply(NOTES, LINES, reply(changed=[change])).notes
     assert task.content == Task("Send the pricing text", ME, "Wednesday", "Tuesday")
     assert [quote.at for quote in task.quotes] == [0.0, 12.0]
@@ -211,7 +219,11 @@ def test_prompt_uses_name_and_language(tmp_path: Path) -> None:
 def test_long_call_is_split_without_losing_lines() -> None:
     """Many short lines and a few very long ones must both fit."""
     short = [Utterance(i, ME, "yes") for i in range(PART_LINES * 2 + 1)]
-    assert [end - start for start, end in split_lines(short)] == [PART_LINES, PART_LINES, 1]
+    assert [end - start for start, end in split_lines(short)] == [
+        PART_LINES,
+        PART_LINES,
+        1,
+    ]
     long = [Utterance(i, ME, "x" * (PART_CHARS // 2)) for i in range(5)]
     assert list(split_lines(long)) == [(0, 2), (2, 4), (4, 5)]
     assert not list(split_lines([]))
@@ -222,7 +234,7 @@ def test_parts_build_on_each_other(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     lines = [Utterance(i, ME, f"line {i}") for i in range(PART_LINES + 2)]
     requests: list[dict[str, Any]] = []
 
-    def answer(_: Settings, _prompt: str, text: str, _schema: Any) -> str:
+    def answer(_: Settings, _prompt: str, text: str, _schema: Any, **_kw: Any) -> str:
         """Note the last line of each part."""
         requests.append(json.loads(text))
         number, _, words = requests[-1]["new_lines"][-1].partition(" Me: ")
@@ -240,7 +252,10 @@ def test_parts_build_on_each_other(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert seen == [(1, 2), (2, 2)] and result.title == "Part 2"
     assert len(requests[1]["earlier_lines"]) == update.EARLIER_LINES
     assert [note["id"] for note in requests[1]["notes"]] == ["i1"]
-    assert [note.quotes[0].at for note in result.notes] == [PART_LINES - 1, PART_LINES + 1]
+    assert [note.quotes[0].at for note in result.notes] == [
+        PART_LINES - 1,
+        PART_LINES + 1,
+    ]
 
 
 def test_reply_that_does_not_fit_is_asked_for_in_halves(
@@ -248,7 +263,7 @@ def test_reply_that_does_not_fit_is_asked_for_in_halves(
 ) -> None:
     """A call in which very much was agreed must still get its notes."""
 
-    def answer(_: Settings, _prompt: str, text: str, _schema: Any) -> str:
+    def answer(_: Settings, _prompt: str, text: str, _schema: Any, **_kw: Any) -> str:
         """Fit only one line's note into a reply."""
         new = json.loads(text)["new_lines"]
         if len(new) > 1:
@@ -259,3 +274,60 @@ def test_reply_that_does_not_fit_is_asked_for_in_halves(
     monkeypatch.setattr(llm, "ask", answer)
     notes = update.update(load_settings(tmp_path, {}), (), [], LINES).notes
     assert [note.quotes[0].at for note in notes] == [line.start for line in LINES]
+
+
+def test_a_reply_in_the_wrong_form_does_not_cost_the_whole_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same question can give the same bad answer, so it is asked in two halves."""
+    asked: list[int] = []
+
+    def answer(_: Any, _prompt: str, text: str, *_rest: Any, **_kw: Any) -> str:
+        """Fail once, in the second part of the call."""
+        asked.append(len(json.loads(text)["new_lines"]))
+        return "Sorry." if len(asked) == 2 else reply()
+
+    monkeypatch.setattr(llm, "ask", answer)
+    lines = [Utterance(n, ME, f"line {n}") for n in range(PART_LINES + 10)]
+    update_all(load_settings(tmp_path, {}), (), lines, lambda *_: None)
+    assert asked == [PART_LINES, 10, 5, 5]
+
+
+def test_a_model_that_never_answers_well_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asking in ever smaller parts must end."""
+    monkeypatch.setattr(llm, "ask", lambda *_, **_kw: "Sorry.")
+    with pytest.raises(CallNotesError, match="valid JSON"):
+        update_all(load_settings(tmp_path, {}), (), LINES, lambda *_: None)
+
+
+def test_a_provider_that_is_busy_for_a_moment_does_not_cost_the_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise the whole call would be transcribed again."""
+    monkeypatch.setattr(update, "RETRY_SECONDS", 0)
+    problems: list[Exception] = [llm.ModelBusy("503"), requests.ConnectionError()]
+
+    def answer(*_: Any, **_kw: Any) -> str:
+        """Fail twice, then answer."""
+        if problems:
+            raise problems.pop()
+        return reply(new=[item(text="Saved")])
+
+    monkeypatch.setattr(llm, "ask", answer)
+    result = update_all(load_settings(tmp_path, {}), (), LINES, lambda *_: None)
+    assert [note.content.text for note in result.notes] == ["Saved"]
+
+
+def test_lesson_has_no_decisions_or_tasks_of_others(tmp_path: Path) -> None:
+    """A model can still send them. Their text is kept, in the kinds that a lesson has."""
+    new = [
+        item(kind="decision", text="Index: a sorted copy"),
+        item(kind="task", text="Read the chapter", owner="Teacher"),
+    ]
+    idea, task = apply_reply((), LINES, reply(new=new), Mode.PERSONAL).notes
+    assert idea.content == Point("Index: a sorted copy")
+    assert task.content == Task("Read the chapter", ME)
+    learning = replace(load_settings(tmp_path, {}), mode=Mode.PERSONAL)
+    assert "study notes" in build_prompt(learning)

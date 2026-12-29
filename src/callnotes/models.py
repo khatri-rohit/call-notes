@@ -13,6 +13,13 @@ class CallNotesError(Exception):
     """A known problem whose message is shown to the user."""
 
 
+class Mode(StrEnum):
+    """A separate place in the app. It decides where pages are and what their notes are for."""
+
+    WORK = "work"
+    PERSONAL = "personal"
+
+
 class Speaker(StrEnum):
     """One side of the call. Each side has its own recording."""
 
@@ -201,6 +208,50 @@ class CallInfo:
     app: str
     started: datetime | None
     seconds: float
+    is_final: bool = True  # False until the full pass. Older pages count as finished.
+
+
+class Flow(StrEnum):
+    """Whether lines or notes of a call are keeping up."""
+
+    STARTING = "starting"
+    WORKING = "working"
+    BEHIND = "behind"
+    STOPPED = "stopped"
+
+
+LINES_BEHIND_SECONDS = 10.0
+NOTES_BEHIND_SECONDS = 20.0
+
+
+@dataclass(frozen=True)
+class CallStatus:
+    """What works now in a call. The window only shows it."""
+
+    lines: Flow
+    notes: Flow
+    reason: str  # one sentence, blank when everything works
+
+
+@dataclass(frozen=True)
+class OpenTask:
+    """A task that is not done, and the page it belongs to. Not saved; read from pages."""
+
+    page: PageId
+    note: NoteId
+    text: str
+    deadline: str
+    heading: str
+    owner: Speaker
+
+
+@dataclass(frozen=True)
+class Found:
+    """One place where a search matched. Not saved."""
+
+    page: PageId
+    text: str
+    at: float | None  # the moment in the call, or None for a title or note
 
 
 @dataclass(frozen=True)
@@ -215,6 +266,7 @@ class Page:
     notes: tuple[Note, ...] = ()
     blocks: tuple[Block, ...] = ()
     revision: int = 0  # 0 until it is saved
+    mode: Mode = Mode.WORK  # set by the store from its folder, and not saved in the page
 
 
 Lines = Sequence[Utterance]
@@ -266,6 +318,35 @@ def requote(quote: Quote, lines: Lines) -> Quote | None:
             if len(text) <= 2 * len(quote.text):
                 return Quote(line.start, line.speaker, text)
     return None
+
+
+def call_status(
+    *,
+    speech_ready: bool,
+    speech_ok: bool,
+    notes_ok: bool,
+    piece_age: float | None = None,
+    line_age: float | None = None,
+) -> CallStatus:
+    """Compute the status of a call from ages and whether each side can work."""
+    if not speech_ready:
+        lines, line_reason = Flow.STARTING, "No lines yet. The recording goes on."
+    elif not speech_ok:
+        lines, line_reason = Flow.STOPPED, "Lines are delayed. The recording goes on."
+    elif piece_age is not None and piece_age > LINES_BEHIND_SECONDS:
+        lines, line_reason = Flow.BEHIND, "Lines are behind. The recording goes on."
+    else:
+        lines, line_reason = Flow.WORKING, ""
+    if not notes_ok:
+        notes, note_reason = (
+            Flow.STOPPED,
+            "Notes are delayed. The recording and lines go on.",
+        )
+    elif line_age is not None and line_age > NOTES_BEHIND_SECONDS:
+        notes, note_reason = Flow.BEHIND, "Notes are behind. Lines go on."
+    else:
+        notes, note_reason = Flow.WORKING, ""
+    return CallStatus(lines, notes, line_reason or note_reason)
 
 
 def make_task(owner: str, text: str, deadline: str) -> Task:

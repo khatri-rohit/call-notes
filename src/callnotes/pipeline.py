@@ -1,16 +1,21 @@
 """The steps after a recording: transcript, notes, files. Nothing here prints, so the
 command line and a window can both use it."""
 
+import time
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import assert_never
+
+import requests
 
 from callnotes import report, services, storage
 from callnotes.codec import OLD_SUMMARY
 from callnotes.config import Settings
 from callnotes.edit import next_note_id
 from callnotes.models import (
+    CallNotesError,
     Lines,
     Note,
     Notes,
@@ -21,10 +26,11 @@ from callnotes.models import (
     requote,
 )
 from callnotes.page import build_page
+from callnotes.review import check_notes
 from callnotes.storage import Call, call_info
 from callnotes.store import Store
 from callnotes.transcription import transcribe_call
-from callnotes.update import update_all
+from callnotes.update import Update, update_all
 
 
 class Stage(Enum):
@@ -91,47 +97,70 @@ def prepare_speech(settings: Settings, on_event: OnEvent) -> None:
 
 
 def write_notes(
-    settings: Settings, call: Call, on_event: OnEvent, app: str = ""
+    settings: Settings,
+    call: Call,
+    on_event: OnEvent,
+    app: str = "",
+    should_wait: Callable[[], bool] | None = None,
 ) -> Page | None:
     """Turn a finished recording into a saved page. None means that nobody spoke.
 
     Notes that the user touched stay as they are. The audio is deleted at the very end, and
-    only if the settings ask for it.
+    only if the settings ask for it. A running call can pause this between pieces.
     """
     store = Store(settings)
     before = _page_before(store, call, app)
+
+    def pause() -> None:
+        """Let a live call use Whisper first."""
+        while should_wait and should_wait():
+            time.sleep(0.5)
+
+    def progress(side: Speaker, done: float, total: float) -> None:
+        """Show how far one side is, and wait if a call started."""
+        pause()
+        on_event(Transcribed(side, done, total))
+
+    pause()
     prepare_services(settings, on_event)
     on_event(Stage.TRANSCRIBING)
-    lines = transcribe_call(
-        settings, call, lambda side, done, total: on_event(Transcribed(side, done, total))
-    )
+    lines = transcribe_call(settings, call, progress)
     if not lines:
+        if store.has_page(before.id):  # there is nothing left to do for it
+            store.change(before.id, _finished, keep_history=False)
         return None
     call.transcript.write_text(report.format_transcript(lines), encoding="utf-8")
     store.save_lines(before.id, lines)
 
     on_event(Stage.SUMMARIZING)
-    result = update_all(
-        settings,
-        tuple(note for note in before.notes if note.is_mine),
-        lines,
-        lambda number, total: on_event(SummarizingPart(number, total)),
-    )
+    if settings.uses_notes:
+        result = update_all(
+            settings,
+            tuple(note for note in before.notes if note.is_mine),
+            lines,
+            lambda number, total: on_event(SummarizingPart(number, total)),
+        )
+        # Without this second look the notes are as good as they were before there was one.
+        with suppress(CallNotesError, requests.RequestException):
+            result = replace(result, notes=check_notes(settings, result.notes, lines))
+    else:
+        result = Update(before.title, tuple(note for note in before.notes if note.is_mine))
 
     # The page can be used meanwhile, so what was done to it since then is kept as well.
     def finish(now: Page) -> Page:
         """Put the new notes on the page as it is now."""
         return replace(
-            now,
+            _finished(replace(now, call=before.call)),
             # Of a call without notes, the model can only say that there was nothing.
-            title=now.title if now.title_is_mine else result.title if result.notes else "",
-            call=before.call,
+            title=(now.title if now.title_is_mine else result.title if result.notes else ""),
             notes=_merge(now.notes, result.notes, lines),
             blocks=tuple(block for block in now.blocks if block.id != OLD_SUMMARY),
         )
 
     if store.has_page(before.id):
-        page = store.change(before.id, finish)
+        # The empty page from the start of a call is nothing to go back to.
+        was_used = bool(before.notes or before.blocks)
+        page = store.change(before.id, finish, keep_history=was_used)
     else:
         _keep_old_text(call)
         page = store.save(finish(before))
@@ -139,6 +168,11 @@ def write_notes(
     if not settings.keep_audio:
         storage.delete_audio(call)
     return page
+
+
+def _finished(page: Page) -> Page:
+    """Note that a call had its full pass, so it is not done again after a restart."""
+    return replace(page, call=replace(page.call, is_final=True) if page.call else None)
 
 
 def _page_before(store: Store, call: Call, app: str) -> Page:
@@ -153,24 +187,47 @@ def _page_before(store: Store, call: Call, app: str) -> Page:
 
 def _merge(now: Notes, made: Notes, lines: Lines) -> Notes:
     """Join the notes that the user touched with the newly made ones, which must not repeat
-    them. The quotes of the user's notes are looked up in the new transcript."""
+    them. A live note keeps its id when the full pass found the same thing again."""
     mine = [note for note in now if note.is_mine]
+    live = [note for note in now if not note.is_mine]
     said = {(note.content.kind, quote) for note in mine for quote in _new_quotes(note, lines)}
     texts = {note.content.text.casefold() for note in mine}
     merged = [replace(note, quotes=_new_quotes(note, lines)) for note in mine]
     used = [note.id for note in mine]
+    unused = list(live)
     for note in made:
+        quotes = _new_quotes(note, lines) or note.quotes
         is_repeated = note.content.text.casefold() in texts or any(
             kind == note.content.kind and _overlap(quote, other)
             for kind, quote in said
-            for other in note.quotes
+            for other in quotes
         )
         if note.is_mine or is_repeated:
             continue
-        new_id = next_note_id(used)
-        used.append(new_id)
-        merged.append(replace(note, id=new_id))
+        match = next(
+            (old for old in unused if _same_live(old, replace(note, quotes=quotes))),
+            None,
+        )
+        if match:
+            unused.remove(match)
+            merged.append(replace(note, id=match.id, quotes=quotes))
+            used.append(match.id)
+        else:
+            new_id = next_note_id(used)
+            used.append(new_id)
+            merged.append(replace(note, id=new_id, quotes=quotes))
     return tuple(merged)
+
+
+def _same_live(old: Note, new: Note) -> bool:
+    """Whether the full pass found the same note that was shown live."""
+    if old.content.kind != new.content.kind:
+        return False
+    old_text = old.content.text.casefold().rstrip(".?!")
+    new_text = new.content.text.casefold().rstrip(".?!")
+    if old_text and old_text == new_text:
+        return True
+    return any(_overlap(one, other) for one in old.quotes for other in new.quotes)
 
 
 def _new_quotes(note: Note, lines: Lines) -> tuple[Quote, ...]:

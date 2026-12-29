@@ -16,6 +16,13 @@ const main = $("main"),
     root = $("#p"),
     bar = $("#line");
 
+/* What the line at the bottom does. It is exactly one of these at a time:
+   {kind: "ready"}
+   {kind: "listening", end: "hold" | "click", started}   started: whether the microphone opened
+   {kind: "transcribing"}
+   {kind: "asking", text, target, old}                   target, old: the block that changes */
+const READY = { kind: "ready" };
+
 const s = {
     view: "", // 'start' or 'page'
     start: null, // what can be recorded
@@ -29,10 +36,20 @@ const s = {
     sel: null,
     node: null, // the chosen block, and the box in it
     changed: null, // {id, old}: the block that a request just changed
-    busy: "", // the request that the model works on
-    hearing: "", // how a spoken request ends: 'hold', 'click' or 'keys'. '' when not listening
+    line: READY,
+    draft: "", // the text in the line. It stays while you speak, wait or point at a block
     trouble: "", // what is wrong with the recording
     caption: null, // {speaker, text} of what is said now, for a few seconds
+    status: "", // lasting line/notes problem from Python
+    pass: "", // what the full recording changed
+    tasks: { mine: [], theirs: [], older: 0 },
+    hits: [],
+    looking: false, // start page while a call still runs
+    settings: null,
+    setupStep: 0,
+    adding: null, // text of a note being typed during a call
+    noteAt: -1, // which note Up/Down has chosen, or -1
+    passIds: [],
 };
 
 /* Ask Python. A problem is shown, and the answer is then null. */
@@ -74,9 +91,21 @@ const isLive = () => !!s.page?.is_live;
 function drawHeader() {
     const h = $("header .wrap"),
         p = s.page;
+    if (s.view === "setup") {
+        h.innerHTML = "<b>call-notes</b>";
+        return;
+    }
+    if (s.view === "settings") {
+        h.innerHTML =
+            '<button id="back">All notes</button><span class="push"></span>';
+        return;
+    }
     if (s.view === "start") {
         h.innerHTML =
-            '<b>call-notes</b><button class="push" id="blank">New page</button>';
+            `<b>call-notes</b><span class="push"></span>` +
+            (s.call
+                ? '<button id="to-call">Back to the call</button>'
+                : '<button id="settings">Settings</button><button id="blank">New page</button>');
         return;
     }
     const fold = p.is_call
@@ -85,7 +114,7 @@ function drawHeader() {
     <button data-fold="1" aria-pressed="${s.talk}">Conversation</button></div>`
         : '<span class="push"></span>';
     h.innerHTML =
-        `<button id="back">${isLive() ? "<b>call-notes</b>" : "All notes"}</button>${fold}` +
+        `<button id="back">All notes</button>${fold}` +
         (p.can_undo && !isLive() && p.state === "page"
             ? '<button id="undo">Undo</button>'
             : "") +
@@ -96,7 +125,9 @@ function drawHeader() {
 
 function draw() {
     drawHeader();
-    if (s.view === "start") drawStart();
+    if (s.view === "setup") drawSetup();
+    else if (s.view === "settings") drawSettings();
+    else if (s.view === "start") drawStart();
     else drawPage();
     drawLine();
 }
@@ -119,7 +150,8 @@ function openPage(page, more = {}) {
             sel: null,
             node: null,
             changed: null,
-            busy: "",
+            line: READY,
+            draft: "",
             fresh: new Set(),
         },
         more,
@@ -130,11 +162,86 @@ function openPage(page, more = {}) {
 
 async function openStart() {
     Object.assign(s, { view: "start", page: null, sel: null, node: null });
-    await Promise.all([loadStart(), loadPages()]);
+    await Promise.all([loadStart(), loadPages(), loadTasks()]);
     if (s.view === "start") {
         draw();
         main.scrollTop = 0;
     }
+}
+
+async function markNow() {
+    if (!isLive()) return;
+    const a = await api("mark", s.page.id);
+    if (a?.page) {
+        s.page = a.page;
+        s.fresh = new Set(a.page.notes.slice(-1).map((n) => n.id));
+        body();
+        const b = $("#mark");
+        if (b) {
+            b.classList.add("on");
+            setTimeout(() => b.classList.remove("on"), 500);
+        }
+    }
+}
+
+function highlight(text) {
+    const bits = (s.search || "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!bits.length) return esc(text);
+    return esc(text).replace(
+        new RegExp(`(${bits.join("|")})`, "gi"),
+        "<mark>$1</mark>",
+    );
+}
+
+async function addTyped(text) {
+    const words = text.trim();
+    s.adding = null;
+    if (!words || !isLive()) return drawLiveLine();
+    const a = await api("add_note", s.page.id, words);
+    if (a?.page) {
+        s.page = a.page;
+        body();
+    }
+    drawLiveLine();
+}
+
+function moveNotes(e) {
+    const notes = s.page?.notes;
+    if (s.talk || !notes?.length) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const dir = e.key === "ArrowDown" ? 1 : -1;
+        s.noteAt = Math.max(
+            0,
+            Math.min(notes.length - 1, (s.noteAt < 0 ? 0 : s.noteAt) + dir),
+        );
+        const id = notes[s.noteAt].id;
+        $$(".it[data-n]").forEach((n) =>
+            n.classList.toggle("at", n.dataset.n === id),
+        );
+        $(`.it[data-n="${CSS.escape(id)}"]`)?.scrollIntoView({
+            block: "nearest",
+        });
+        return true;
+    }
+    if (s.noteAt < 0) return false;
+    const n = notes[s.noteAt];
+    if (e.key === " " && n.content.kind === "task") {
+        e.preventDefault();
+        change("tick", n.id, !n.content.done);
+        return true;
+    }
+    if (e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        s.open = s.open === n.id ? null : n.id;
+        body();
+        return true;
+    }
+    return false;
 }
 
 /* ---------- what Python reports by itself ---------- */
@@ -151,6 +258,13 @@ function receive(event) {
                 if (isLive()) hearNotes(event);
             }
             return;
+        case "status":
+            s.status = event.reason || "";
+            if (isLive()) drawCaption();
+            return;
+        case "asked":
+        case "ask_failed":
+            return hearAsked(event);
         case "trouble":
             return showTrouble(event);
         case "switched":
@@ -170,10 +284,15 @@ function receive(event) {
         case "improved":
             // Why the call ended may still be shown, and must not be lost.
             if (event.problem)
-                toast(`${$("#toast").textContent} ${event.problem}`.trim(), 9000);
+                toast(
+                    `${$("#toast").textContent} ${event.problem}`.trim(),
+                    9000,
+                );
+            if (event.summary) s.pass = event.summary;
+            if (event.changed) s.passIds = event.changed;
             if (
                 isOpen &&
-                !s.busy &&
+                !isWaiting() &&
                 !document.activeElement?.isContentEditable
             ) {
                 s.page = event.page;
@@ -199,14 +318,39 @@ addEventListener("click", async (e) => {
     switch (on("button")?.id) {
         case "start":
             return startCall();
+        case "settings":
+            return openSettings();
+        case "setup-next":
+            return s.setupStep < 2
+                ? saveNow().then((saved) => {
+                      if (!saved) return;
+                      s.setupStep += 1;
+                      draw();
+                  })
+                : finishSetup();
+        case "setup-skip":
+            return s.setupStep < 2
+                ? ((s.setupStep += 1), draw())
+                : finishSetup();
+        case "test-notes":
+            return api("test_notes").then((a) => {
+                const out = $("#test-out");
+                if (out && a) out.textContent = a.text;
+            });
+        case "show-older":
+            return loadTasks(true).then(drawTasks);
+        case "show-pass":
+            s.fresh = new Set(s.passIds || []);
+            s.pass = "";
+            return redraw();
         case "blank": {
             const a = await api("new_page");
             return a && openPage(a.page);
         }
         case "back":
-            return (s.call && !isLive()) || !s.call
-                ? openStart()
-                : toast("End the call first");
+            return openStart();
+        case "mark":
+            return markNow();
         case "to-call":
             return followCall();
         case "using":
@@ -227,6 +371,19 @@ addEventListener("click", async (e) => {
             return cut();
         case "send":
             return sendLine();
+        case "stop": {
+            const wasAsking = s.line.kind === "asking";
+            s.line = READY;
+            drawLine();
+            return wasAsking && api("stop_ask");
+        }
+    }
+    const owed = on(".owed [data-task]");
+    if (owed && on("[role=checkbox]")) {
+        await api("tick", owed.dataset.task, owed.dataset.n, true);
+        await loadTasks();
+        drawTasks();
+        return;
     }
     const row = on("[data-open]");
     if (row) {
@@ -259,6 +416,16 @@ addEventListener("keydown", (e) => {
         return;
     }
     if (t.id === "say") return keyInLine(e);
+    if (e.ctrlKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        return $("#find")?.focus();
+    }
+    if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "m" && isLive()) {
+        e.preventDefault();
+        return markNow();
+    }
+    if (e.ctrlKey && e.key === "1") return fold(false);
+    if (e.ctrlKey && e.key === "2" && s.page?.is_call) return fold(true);
     if (s.view === "start") {
         if (e.key === "Enter" && !t.closest("button,select,input")) startCall();
         return;
@@ -269,9 +436,43 @@ addEventListener("keydown", (e) => {
     }
     if (t.id === "talk" && (e.key === " " || e.key === "Enter")) {
         e.preventDefault();
-        if (!e.repeat) s.hearing ? heard() : listen();
+        if (!e.repeat) s.line.kind === "listening" ? heard() : listen();
         return;
     }
+    if (e.key === "Escape" && s.adding != null) {
+        s.adding = null;
+        return drawLiveLine();
+    }
+    if (t.id === "add") {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            return addTyped(t.value);
+        }
+        if (e.key === "Escape") {
+            s.adding = null;
+            return drawLiveLine();
+        }
+        return;
+    }
+    if (
+        s.view === "page" &&
+        isLive() &&
+        e.key.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+    ) {
+        e.preventDefault();
+        s.adding = e.key;
+        drawLiveLine();
+        const el = $("#add");
+        if (el) {
+            el.focus();
+            el.setSelectionRange(1, 1);
+        }
+        return;
+    }
+    if (s.view === "page" && moveNotes(e)) return;
     if (e.key === "Tab" || t.closest("button,select,input")) return;
     if (e.key === "Escape") return pick(null);
     if (t.matches(".blk") && e.key === "Enter") return pick(t.dataset.b);
@@ -279,7 +480,7 @@ addEventListener("keydown", (e) => {
         $("#say")?.focus();
 });
 addEventListener("keyup", (e) => {
-    if ((e.code === "Space" || e.key === "Control") && s.hearing === "hold")
+    if ((e.code === "Space" || e.key === "Control") && s.line.end === "hold")
         heard();
 });
 
@@ -287,6 +488,11 @@ addEventListener("keyup", (e) => {
 async function begin() {
     const a = await api("call_state");
     if (a?.call) return showCall(a);
+    const setup = await api("settings_page");
+    if (setup?.needs_setup) {
+        s.settings = setup;
+        return openSetup();
+    }
     await openStart();
 }
 /* Both the other scripts and Python must be there. Either can come last. */

@@ -156,16 +156,17 @@ def show_apps(_args: argparse.Namespace, _settings: Settings) -> None:
     print("An app without a window may be missing here, but its name still works.")
 
 
-def check_model(_args: argparse.Namespace, settings: Settings) -> None:
-    """Test whether the language model writes correct notes, using a made-up call."""
+def check_model(args: argparse.Namespace, settings: Settings) -> None:
+    """Test whether the language model writes correct notes, using made-up calls."""
     services.check_summary_provider(settings)
-    print(f"Asking {settings.summary_model} for notes of a made-up call...")
-    results = checks.check_model(settings)
+    print(f"Asking {settings.summary_model} for notes of made-up calls...")
+    runs: int = args.runs
+    results = checks.check_model(settings, runs, lambda n: print(f"  run {n} of {runs}"))
     for way, answers in results.items():
         print(way)
         for question, passed in answers.items():
-            print(f"  {'ok    ' if passed else 'FAILED'}  {question}")
-    if not all(passed for answers in results.values() for passed in answers.values()):
+            print(f"  {'ok    ' if passed == runs else 'FAILED'}  {passed}/{runs}  {question}")
+    if not all(n == runs for answers in results.values() for n in answers.values()):
         raise CallNotesError("This model makes mistakes that would end up in your notes.")
     print("This model is good enough for call notes.")
 
@@ -173,6 +174,8 @@ def check_model(_args: argparse.Namespace, settings: Settings) -> None:
 def show_settings(_args: argparse.Namespace, settings: Settings) -> None:
     """Show the active settings, with the API key hidden."""
     for field in dataclasses.fields(settings):
+        if field.name == "mode":  # chosen in the window; the command line is always Work
+            continue
         value = getattr(settings, field.name)
         if value == "":
             value = "(blank)"
@@ -297,8 +300,11 @@ def _print_live(event: session.Event) -> None:
         case live.Hearing():
             pass  # the complete line follows, and printed text cannot change
         case live.NewNotes(before, page):
-            for change in report.format_changes(before, page.notes, page.them):
+            for change in report.format_changes(before, page):
                 print(f"        >> {change}")
+        case live.Status(status):
+            if status.reason:
+                print(f"  {status.reason}")
         case live.Trouble(message):
             print(f"  {message}")
         case audio.Switched() | audio.Silent() | audio.HeardAgain() | audio.Failed():
@@ -388,7 +394,8 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--copy", action="store_true", help="copy the notes instead")
     add("devices", devices, "List microphones and speakers")
     add("apps", show_apps, "List apps that can be recorded on their own")
-    add("check-model", check_model, "Test the language model with a made-up call")
+    command = add("check-model", check_model, "Test the language model with made-up calls")
+    command.add_argument("--runs", type=int, default=3, choices=range(1, 21), metavar="N")
     add("settings", show_settings, "Check your settings and show the active values")
     add("start", start, "Start the services early (optional)")
     add("stop", stop, "Stop the speech container, freeing GPU and memory")

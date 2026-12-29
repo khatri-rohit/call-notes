@@ -16,11 +16,14 @@ from callnotes.models import (
     Node,
     Note,
     NoteId,
+    Notes,
     Page,
     Point,
+    Quote,
     Speaker,
     Task,
     TextBlock,
+    Utterance,
 )
 
 
@@ -69,6 +72,45 @@ def add_note(page: Page, text: str) -> Page:
     """Add a note that the user typed during a call."""
     new = Note(next_note_id(n.id for n in page.notes), Point(text.strip()), is_mine=True)
     return replace(page, notes=(*page.notes, new))
+
+
+def add_task(page: Page, text: str) -> Page:
+    """Add something to do, or to learn, that the user typed."""
+    task = Task(text.strip(), Speaker.ME)
+    new = Note(next_note_id(n.id for n in page.notes), task, is_mine=True)
+    return replace(page, notes=(*page.notes, new))
+
+
+def mark_line(page: Page, line: Utterance) -> Page:
+    """Keep this spoken line as a note of the user's. No model is needed."""
+    quote = Quote(line.start, line.speaker, line.text)
+    new = Note(next_note_id(n.id for n in page.notes), Point(line.text), (quote,), True)
+    return replace(page, notes=(*page.notes, new))
+
+
+def take_model_notes(now: Notes, sent: Notes, made: Notes) -> Notes:
+    """Join what the model made of the sent notes with the page as it is now.
+
+    A sent note keeps its id, and what the user did to it meanwhile wins. A new note whose id
+    the user's own new note took meanwhile gets a free one, so neither is lost. A sent note
+    that the user removed meanwhile stays removed.
+    """
+    mine = {note.id: note for note in now if note.is_mine}
+    known = {note.id for note in sent}
+    there = {note.id for note in now}
+    taken = [note.id for note in (*now, *made)]
+    kept: list[Note] = []
+    for note in made:
+        if note.id in known:
+            if note.id in there:
+                kept.append(mine.pop(note.id, note))
+        elif note.id in mine:
+            new_id = next_note_id(taken)
+            taken.append(new_id)
+            kept.append(replace(note, id=new_id))
+        else:
+            kept.append(note)
+    return (*kept, *mine.values())
 
 
 def next_note_id(used: Iterable[NoteId]) -> NoteId:

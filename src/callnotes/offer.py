@@ -14,6 +14,8 @@ from typing import Any, NamedTuple
 
 import webview
 
+from callnotes.models import Mode
+
 TITLE = "call-notes: a call"
 SIZE = (440, 132)
 FROM_TOP = 24
@@ -32,7 +34,7 @@ button { font: inherit; font-size: 16px; border: 0; cursor: pointer;
   color: inherit; background: none; padding: 8px 0; margin-right: 22px }
 #yes { background: #ffe63b; color: #111; padding: 8px 18px; border-radius: 6px }
 </style><p id="text"></p><button id="yes">Start notes</button><button id="no">Not now</button>
-<script>document.getElementById('text').textContent = NAME + ' is in a call. Start notes?';
+<script>document.getElementById('text').textContent = TEXT;
 document.getElementById('yes').onclick = () => pywebview.api.accept();
 document.getElementById('no').onclick = () => pywebview.api.dismiss();</script>"""
 
@@ -81,8 +83,9 @@ class Offer:
         self._window: Any = None
         self._closed = threading.Event()
 
-    def show(self, app: str) -> None:
-        """Offer to take notes of a call in this app, instead of any earlier offer."""
+    def show(self, app: str, mode: Mode) -> None:
+        """Offer to take notes of a call in this app, instead of any earlier offer. It says so
+        when they would not go to Work."""
         self.close()
 
         def accept() -> None:
@@ -90,10 +93,12 @@ class Offer:
             if self.close():
                 self._on_accept(app)
 
+        notes = "notes" if mode is Mode.WORK else "personal notes"
+        text = f"{app} is in a call. Start {notes}?"
         area = place(_screen_in_use(), _scale())
         window = webview.create_window(
             TITLE,
-            html=_PAGE.replace("NAME", json.dumps(app).replace("<", "\\u003c")),
+            html=_PAGE.replace("TEXT", json.dumps(text).replace("<", "\\u003c")),
             js_api=_Buttons(accept, self.close),
             width=SIZE[0],
             height=SIZE[1],

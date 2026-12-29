@@ -22,6 +22,12 @@ from callnotes.store import Store
 from callnotes.transcription import transcribe_piece
 
 MAX_SPEECH_SECONDS = 120
+# A sentence that goes on after a breath begins with one of these, in English or Hinglish.
+_GOING_ON = frozenset(
+    "and or but so then also plus with without including like such as than that which who "
+    "where when while because since if unless until to for from in on at of by into between "
+    "before after through aur ya phir lekin kyunki toh jo jisme ki ke ka mein".split()
+)
 
 Event = live.Event | audio.Event
 
@@ -56,6 +62,21 @@ def describe(event: audio.Event) -> str:
             return f"Recording of {who} stopped: {reason}. What was recorded is kept."
 
 
+def add_spoken(before: str, said: str) -> str:
+    """Add what was just said to what is in the line already. A request often takes a few
+    breaths, and Whisper writes each as a sentence of its own, so one that goes on is joined.
+    """
+    before = before.rstrip().removesuffix("...").removesuffix("…")
+    said = said.strip()
+    if not before or not said:
+        return before or said
+    is_question = before.endswith(("?", "!"))
+    if said.split()[0].strip(",").lower() in _GOING_ON and not is_question:
+        before = before.removesuffix(".")
+        said = said[0].lower() + said[1:]
+    return f"{before} {said}"
+
+
 def find_app(name: str) -> apps.App:
     """Find an app by its full name. One that is not open joins when it opens."""
     found = [app for app in apps.list_apps() if app.name == name]
@@ -70,18 +91,33 @@ class Idle:
         self._settings = settings
 
     def start(
-        self, picked: Picked, on_event: Callable[[Event], None], *, with_notes: bool = True
+        self,
+        picked: Picked,
+        on_event: Callable[[Event], None],
+        *,
+        with_notes: bool = True,
     ) -> "InCall":
         """Record a new call, with live lines and notes unless told otherwise. It either
         records when this returns, or fails and leaves nothing behind. Events arrive on
         other threads."""
         return InCall(self._settings, picked, on_event, with_notes=with_notes)
 
-    def ask(self, page: PageId, request: str, target: BlockId | None) -> Page:
-        """Carry out a request on a page, and save it."""
+    def ask(
+        self,
+        page: PageId,
+        request: str,
+        target: BlockId | None,
+        is_wanted: Callable[[], bool] = lambda: True,
+    ) -> Page | None:
+        """Carry out a request on a page, and save it. None means that it was no longer
+        wanted when the answer came, so nothing was changed."""
+        if not self._settings.uses_notes:
+            raise CallNotesError("No notes model is chosen. Open Settings to pick one.")
         store = Store(self._settings)
         before = store.load(page)
         block = ask(self._settings, before, store.load_lines(page), request, target)
+        if not is_wanted():
+            return None
         # The page may have changed while the model was thinking.
         return store.change(page, lambda now: put_block(now, block, is_new=target is None))
 
@@ -185,7 +221,8 @@ class InCall:
 
     def stop(self) -> Idle:
         """End the call. The recording and everything so far are saved. Called from any
-        thread, also the one that noticed a failed recording; it ends the call only once."""
+        thread, also the one that noticed a failed recording; it ends the call only once.
+        """
         with self._stopping:
             opened, self._opened = self._opened, None
             if opened:
@@ -194,7 +231,8 @@ class InCall:
 
     def _on_change(self, event: audio.Event) -> None:
         """Keep a record of another device, and pass the event on. A recording that can no
-        longer be saved ends the call, so that nothing after it is believed to be recorded."""
+        longer be saved ends the call, so that nothing after it is believed to be recorded.
+        """
         if isinstance(event, audio.Switched):
             change = Change(round(self.elapsed, 1), describe(event))
             self._store.add_change(self.page, change)

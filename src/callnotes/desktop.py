@@ -4,17 +4,20 @@ to offer notes for. Closing the window leaves the icon, so that the offer can ap
 
 import ctypes
 import logging
+import os
 import threading
 from collections.abc import Callable
 from contextlib import suppress
 from ctypes import wintypes
+from dataclasses import replace
 from typing import Any
 
 import comtypes
 import webview
 
-from callnotes import apps, log
+from callnotes import apps, choices, log
 from callnotes.config import load_settings
+from callnotes.contract import ProblemEvent, to_data
 from callnotes.models import CallNotesError
 from callnotes.offer import Offer
 from callnotes.storage import LOGS
@@ -61,9 +64,11 @@ class Desktop:
         self._icon: Any = None
         self._offer = Offer(self._accept_offer)
         self._shortcut_thread = 0
+        # The window from before React, until nobody needs it any more.
+        page = UI if os.environ.get("CALLNOTES_WINDOW") == "old" else UI.with_name("web")
         window = webview.create_window(
             TITLE,
-            str(UI / "index.html"),
+            str(page / "index.html"),
             js_api=api,
             width=1120,
             height=800,
@@ -89,6 +94,7 @@ class Desktop:
         """Start everything else once there is a window."""
         self._window.events.loaded.wait()
         self._events.deliver(self._window.evaluate_js)
+        self._later(self._api.resume_passes)
         with suppress(Exception):  # without an icon, closing the window quits
             self._on_window(self._add_icon)
         for work in (self._watch_calls, self._watch_shortcut):
@@ -199,6 +205,7 @@ class Desktop:
         """Offer to take notes when a call begins in the chosen app."""
         watcher = CallWatcher()
         was_recording = False
+        offered_mode = self._api.mode
         with apps.windows_audio():
             while not self._is_quitting.wait(LOOK_SECONDS):
                 try:
@@ -214,15 +221,17 @@ class Desktop:
                 was_recording = is_recording
                 if name:
                     self._log.info("Offered to take notes")
-                    self._offer.show(name)
-                elif is_recording or not offered:
+                    offered_mode = self._api.mode
+                    self._offer.show(name, offered_mode)
+                # What it says about the mode must stay true.
+                elif is_recording or not offered or self._api.mode is not offered_mode:
                     self._offer.close()
 
     def _accept_offer(self, app: str) -> None:
         """Record this app, and show the window. The window hears about the call by itself."""
         answer = self._api.start_call(app)
         if "error" in answer:
-            self._events.send({"type": "problem", "text": answer["error"]})
+            self._events.send(to_data(ProblemEvent(answer["error"])))
         self.show()
 
     def _watch_shortcut(self) -> None:
@@ -230,12 +239,17 @@ class Desktop:
         user32 = ctypes.windll.user32
         if not user32.RegisterHotKey(None, 1, _CTRL_ALT_NO_REPEAT, ord("N")):
             return  # another program uses it
+        user32.RegisterHotKey(None, 2, _CTRL_ALT_NO_REPEAT, ord("M"))
         self._shortcut_thread = ctypes.windll.kernel32.GetCurrentThreadId()
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == _HOTKEY_MESSAGE:
-                self.show()
+                if message.wParam == 2:
+                    self._later(self._api.mark_now)
+                else:
+                    self.show()
         user32.UnregisterHotKey(None, 1)
+        user32.UnregisterHotKey(None, 2)
 
 
 def open_app() -> None:
@@ -262,6 +276,8 @@ def open_app() -> None:
     events = Events()
     logger = log.start(settings.data_dir / LOGS)
     logger.info("Started, data in %s", settings.data_dir)
+    if os.environ.get("CALLNOTES_WINDOW") != "old":  # that one only knows Work
+        settings = replace(settings, mode=choices.load_mode(settings))
     Desktop(Api(settings, events.send), events, logger).run()
     logger.info("Closed")
 

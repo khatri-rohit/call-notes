@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from callnotes.models import (
     CallInfo,
     CallNotesError,
     Decision,
+    Mode,
     Note,
     NoteId,
     Page,
@@ -41,7 +43,11 @@ PAGE = Page(
     them="Asha",
     call=CallInfo("Cliq", datetime(2026, 1, 5, 10, 15), 61.5),
     notes=(
-        Note(NoteId("i1"), Task("Send text", Speaker.ME, "Wed", "Tue", True), (QUOTE, QUOTE)),
+        Note(
+            NoteId("i1"),
+            Task("Send text", Speaker.ME, "Wed", "Tue", True),
+            (QUOTE, QUOTE),
+        ),
         Note(NoteId("i2"), Decision("Launch on 27 January"), (QUOTE,), is_mine=True),
         Note(NoteId("i3"), Question("Who writes help pages?", is_answered=True)),
         Note(NoteId("i4"), Point("Testing takes a week")),
@@ -165,7 +171,11 @@ def test_unreadable_page_is_one_clear_error(store: Store, change: dict[str, Any]
 def test_search_looks_in_titles_notes_and_conversations(store: Store) -> None:
     """Every word must be there, in any place and in any letter case."""
     store.save(PAGE)
-    old_call(store, "2026-01-02_000000", {"notes.md": "Budget", "transcript.txt": "Me: March"})
+    old_call(
+        store,
+        "2026-01-02_000000",
+        {"notes.md": "Budget", "transcript.txt": "Me: March"},
+    )
     for search, name in (
         ("WEBSITE launch", NAME),
         ("help testing", NAME),
@@ -175,6 +185,34 @@ def test_search_looks_in_titles_notes_and_conversations(store: Store) -> None:
         assert [info.id for info in store.list(search)] == [name]
         assert store.find(search).id == name
     assert not store.list("website budget")
+
+
+def test_search_ignores_the_names_of_json_fields(store: Store) -> None:
+    """Searching start or speaker must not list every call that has a transcript."""
+    store.save(PAGE)
+    store.save_lines(NAME, (Utterance(1.0, Speaker.ME, "we agreed on Wednesday"),))
+    assert store.list("start") == []
+    assert store.list("speaker") == []
+    assert [info.id for info in store.list("wednesday")] == [NAME]
+    hits = store.hits("wednesday")
+    assert hits[0].text == "we agreed on Wednesday" and hits[0].at == 1.0
+
+
+def test_open_tasks_are_read_from_the_pages(store: Store) -> None:
+    """There is no second list that can disagree."""
+    store.save(PAGE)
+    tasks = store.open_tasks()
+    assert [task.text for task in tasks] == []  # the only task is already done
+    open_page = dataclasses.replace(
+        PAGE,
+        id=PageId("2026-01-06_101500"),
+        notes=(Note(NoteId("i1"), Task("Send text", Speaker.ME, "Wed")),),
+        revision=0,
+    )
+    store.save(open_page)
+    found = store.open_tasks()
+    assert found[0].text == "Send text" and found[0].page == open_page.id
+    assert found[0].owner is Speaker.ME
 
 
 def test_find_never_guesses(store: Store) -> None:
@@ -212,3 +250,14 @@ def test_delete_uses_the_recycle_bin(store: Store, monkeypatch: pytest.MonkeyPat
         with pytest.raises(CallNotesError):
             store.delete(PageId(wrong))
     assert len(deleted) == 1
+
+
+def test_saved_page_does_not_say_its_mode(tmp_path: Path) -> None:
+    """The folder decides it, so a page and its place can never disagree."""
+    settings = load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)})
+    personal = Store(replace(settings, mode=Mode.PERSONAL))
+    saved = personal.save(Page(PageId("idea"), "An idea"))
+    assert saved.mode is Mode.PERSONAL and personal.load(saved.id) == saved
+    path = tmp_path / "personal" / "pages" / "idea" / "page.json"
+    assert "mode" not in json.loads(path.read_text(encoding="utf-8"))
+    assert Store(settings).list() == []

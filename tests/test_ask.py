@@ -1,6 +1,7 @@
 """Tests for requests and for changes by hand, with fixed replies instead of a model."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,7 @@ def replies(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> list[str]:
     """Let the model give these answers in turn. Returns what it was sent."""
     waiting, sent = list(answers), list[str]()
 
-    def answer(_: Settings, _prompt: str, text: str, _schema: Any) -> str:
+    def answer(_: Settings, _prompt: str, text: str, _schema: Any, **_kw: Any) -> str:
         """Give the next answer."""
         sent.append(text)
         reply = waiting.pop(0)
@@ -161,6 +162,42 @@ def test_touched_notes_become_mine_and_others_do_not() -> None:
     assert edit.add_note(page, "new").notes[-1] == Note(NoteId("i3"), Point("new"), (), True)
 
 
+def test_a_mark_keeps_the_spoken_line() -> None:
+    """No model is needed, so the note is there at once."""
+    line = Utterance(4.0, Speaker.ME, "the old plan ends in March")
+    page = edit.mark_line(PAGE, line)
+    note = page.notes[-1]
+    assert note.is_mine and note.content.text == line.text
+    assert note.quotes[0].text == line.text
+
+
+def test_a_note_typed_while_the_model_thinks_does_not_drop_its_note() -> None:
+    """Both keep a place. The model's colliding id is rewritten."""
+    now = (Note(NoteId("i1"), Point("mine"), is_mine=True),)
+    made = (
+        Note(NoteId("i1"), Point("from the model")),
+        Note(NoteId("i2"), Point("other")),
+    )
+    joined = edit.take_model_notes(now, (), made)
+    assert [n.id for n in joined] == ["i3", "i2", "i1"]
+    assert joined[-1].content.text == "mine" and joined[-1].is_mine
+
+
+def test_notes_the_model_left_alone_keep_their_ids() -> None:
+    """A new id would draw every note again, and a tick would miss its note."""
+    sent = (Note(NoteId("i1"), Point("one")), Note(NoteId("i2"), Point("two")))
+    assert edit.take_model_notes(sent, sent, sent) == sent
+    new = Note(NoteId("i3"), Point("three"))
+    assert edit.take_model_notes(sent, sent, (*sent, new)) == (*sent, new)
+
+
+def test_an_edit_while_the_model_thinks_wins_without_a_copy() -> None:
+    """The model still answers with the note as it was sent."""
+    sent = (Note(NoteId("i1"), Point("one")),)
+    now = (Note(NoteId("i1"), Point("edited"), is_mine=True),)
+    assert edit.take_model_notes(now, sent, sent) == now
+
+
 def test_new_block_gets_a_free_id() -> None:
     """Two requests can run into each other, so the id is chosen when it is saved."""
     page = edit.put_block(PAGE, TABLE, is_new=True)
@@ -172,3 +209,20 @@ def test_blocks_as_text() -> None:
     assert block_text(FLOW) == "## Signup\n- Visit -> Confirmed?\n- Confirmed? -> Log in (Yes)"
     assert "| Free | $0 |" in block_text(TABLE)
     assert "- June: 2" in block_text(CHART)
+
+
+def test_a_note_removed_while_the_model_thinks_stays_removed() -> None:
+    """The model still answers with it, because it was sent."""
+    sent = (Note(NoteId("i1"), Point("one")), Note(NoteId("i2"), Point("two")))
+    assert edit.take_model_notes(sent[1:], sent, sent) == sent[1:]
+
+
+def test_long_call_fits_into_a_local_model(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ollama would cut off the start of the call without an error."""
+    long = [Utterance(i, Speaker.ME, "word " * 100) for i in range(60)]
+    sent = replies(monkeypatch, *[{"type": "text", "text": "x"}] * 2)
+    ask.ask(settings, PAGE, long, "sum up")
+    ask.ask(replace(settings, summary_model="big-cloud"), PAGE, long, "sum up")
+    assert len(sent[0]) < 5_000 < 30_000 < len(sent[1])

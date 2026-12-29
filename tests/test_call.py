@@ -1,5 +1,6 @@
 """Tests for a whole call, from Start to the saved recording. All devices are pretended, so
-only the seam to Windows is replaced and everything between it and the window is real."""
+only the seam to Windows is replaced and everything between it and the window is real.
+"""
 
 import logging
 import time
@@ -13,10 +14,10 @@ from test_audio import HEADSET, Devices, pretend_devices
 
 from callnotes import apps, cli, live, pipeline, session, sources, storage, wav
 from callnotes.config import Settings, load_settings
+from callnotes.contract import Data
 from callnotes.models import CallNotesError, PageId, Speaker
 from callnotes.session import Idle, Picked
 from callnotes.store import Store
-from callnotes.view import Data
 from callnotes.window import Api
 
 CLIQ = Picked("Cliq", "", "Headset")
@@ -30,8 +31,8 @@ def devices(monkeypatch: pytest.MonkeyPatch) -> Devices:
     monkeypatch.setattr(sources, "find_device", pretended.find)
     monkeypatch.setattr(session, "find_app", lambda name: apps.App(name, 0))
     monkeypatch.setattr(pipeline, "prepare_speech", lambda *_: None)
-    monkeypatch.setattr(pipeline, "write_notes", lambda *_: None)
-    monkeypatch.setattr(live, "transcribe_piece", lambda *_: [])
+    monkeypatch.setattr(pipeline, "write_notes", lambda *_args, **_kw: None)
+    monkeypatch.setattr(live, "transcribe_piece", lambda *_args, **_kw: [])
     return pretended
 
 

@@ -25,14 +25,17 @@ from callnotes.models import (
     Utterance,
 )
 from callnotes.page import build_page
-from callnotes.report import format_notes, opening
+from callnotes.report import format_notes, opening, pass_summary
 from callnotes.storage import Call, call_info, find_call
 from callnotes.store import Store
 from callnotes.update import Update
 
 ME, THEM = Speaker.ME, Speaker.THEM
 NAME = "2026-01-05_101500"
-LINES = [Utterance(1.25, THEM, "So the 27th?"), Utterance(4.0, ME, "Yes, I <b>will</b> do it.")]
+LINES = [
+    Utterance(1.25, THEM, "So the 27th?"),
+    Utterance(4.0, ME, "Yes, I <b>will</b> do it."),
+]
 NOTES: Notes = (
     Note(NoteId("i1"), Task("Send <docs>", THEM)),
     Note(
@@ -40,7 +43,11 @@ NOTES: Notes = (
         Task("Write script", ME, "Friday"),
         (Quote(4.0, ME, "I <b>will</b> do it"),),
     ),
-    Note(NoteId("i3"), Decision("Launch on 27 January."), (Quote(1.25, THEM, "the 27th"),)),
+    Note(
+        NoteId("i3"),
+        Decision("Launch on 27 January."),
+        (Quote(1.25, THEM, "the 27th"),),
+    ),
     Note(NoteId("i4"), Question("Who helps?")),
     Note(NoteId("i5"), Question("Which day?", is_answered=True)),
 )
@@ -75,6 +82,7 @@ def fake_services(monkeypatch: pytest.MonkeyPatch, lines: list[Utterance]) -> li
     monkeypatch.setattr(pipeline, "prepare_services", lambda *_: None)
     monkeypatch.setattr(pipeline, "transcribe_call", lambda *_: lines)
     monkeypatch.setattr(pipeline, "update_all", answer)
+    monkeypatch.setattr(pipeline, "check_notes", lambda _settings, notes, _lines: notes)
     return given
 
 
@@ -103,6 +111,24 @@ def test_every_file_is_saved_and_then_the_audio_is_deleted(
         find_call(settings, NAME)
 
 
+def test_full_pass_waits_while_a_call_is_running(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next call must keep Whisper."""
+    fake_services(monkeypatch, LINES)
+    waiting = {"left": 2}
+    slept: list[float] = []
+
+    def should_wait() -> bool:
+        """Wait twice, as a live call would."""
+        waiting["left"] -= 1
+        return waiting["left"] >= 0
+
+    monkeypatch.setattr("callnotes.pipeline.time.sleep", slept.append)
+    page = pipeline.write_notes(settings, call, lambda _: None, "Cliq", should_wait=should_wait)
+    assert page and slept
+
+
 def test_redoing_notes_keeps_what_the_user_touched(
     settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -115,6 +141,7 @@ def test_redoing_notes_keeps_what_the_user_touched(
     again = write(settings, call)
     assert given == [(), (mine,)]
     assert (again.title, again.revision, again.notes[0]) == ("Mine", 3, mine)
+    assert again.call and again.call.is_final
     assert Store(settings).undo(again.id).notes == changed.notes
 
 
@@ -203,8 +230,79 @@ def test_page_marks_the_words_behind_each_note(call: Call) -> None:
     assert "<script>alert" not in html
 
 
+def test_full_pass_keeps_the_live_ids() -> None:
+    """The list must not jump because every note got a new name."""
+    live = Note(
+        NoteId("i1"),
+        Decision("Launch on 27 January."),
+        (Quote(1.25, THEM, "the 27th"),),
+    )
+    made = Note(
+        NoteId("i9"),
+        Decision("Launch on 27 January."),
+        (Quote(1.25, THEM, "the 27th"),),
+    )
+    merged = pipeline._merge((live,), (made,), LINES)
+    assert merged[0].id == NoteId("i1")
+    assert pass_summary((live,), merged) == ""
+
+
 def test_overlapping_and_unknown_quotes_do_not_break_a_line(call: Call) -> None:
     """Two notes can share words. A quote from an older transcript marks nothing."""
-    quotes = (Quote(1.25, THEM, "So the"), Quote(1.25, THEM, "the 27th"), Quote(9, ME, "So"))
+    quotes = (
+        Quote(1.25, THEM, "So the"),
+        Quote(1.25, THEM, "the 27th"),
+        Quote(9, ME, "So"),
+    )
     html = build_page(page_with(call, Note(NoteId("i1"), Point("p"), quotes)), LINES)
     assert "<mark>So the 27th</mark>?" in html
+
+
+def test_a_silent_call_is_not_tried_again_at_every_start(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its page exists since the start of the call, and the full pass has nothing to add."""
+    fake_services(monkeypatch, [])
+    store = Store(settings)
+    info = dataclasses.replace(call_info(call), is_final=False)
+    store.save(Page(PageId(NAME), call=info))
+    assert store.needing_pass() == (NAME,)
+    assert pipeline.write_notes(settings, call, lambda _: None) is None
+    assert store.needing_pass() == ()
+
+
+def test_undo_never_goes_back_to_the_empty_page_of_a_call(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nobody ever saw it, so undoing to it would look like losing the notes."""
+    fake_services(monkeypatch, LINES)
+    store = Store(settings)
+    info = dataclasses.replace(call_info(call), is_final=False)
+    store.save(Page(PageId(NAME), call=info))
+    assert pipeline.write_notes(settings, call, lambda _: None)
+    assert not store.can_undo(PageId(NAME))
+
+
+def test_summary_of_the_pass_names_what_is_gone() -> None:
+    """A list that went from 39 to 13 notes once said only "corrected 12"."""
+    live = tuple(Note(NoteId(f"i{n}"), Point(f"{n}")) for n in range(4))
+    after = (live[0], Note(NoteId("i1"), Point("new words")), Note(NoteId("i9"), Point("x")))
+    assert pass_summary(live, after) == (
+        "The full recording added 1 note, corrected 1 and joined or left out 2."
+    )
+    assert pass_summary(live, live[:3]) == "The full recording joined or left out 1."
+
+
+def test_the_pass_survives_a_failed_second_look(
+    settings: Settings, call: Call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The notes are there already, so they are kept as they are."""
+    fake_services(monkeypatch, LINES)
+
+    def fail(*_: Any) -> Notes:
+        """The model is gone."""
+        raise CallNotesError("offline")
+
+    monkeypatch.setattr(pipeline, "check_notes", fail)
+    page = pipeline.write_notes(settings, call, lambda _: None)
+    assert page and page.notes

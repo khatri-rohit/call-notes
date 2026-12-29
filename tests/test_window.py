@@ -2,19 +2,23 @@
 
 import json
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+import requests
 
-from callnotes import audio, live, log, pipeline, report, wav, window
+from callnotes import audio, choices, live, log, pipeline, report, typescript, wav, window
+from callnotes.apps import App
 from callnotes.choices import apps_to_offer
 from callnotes.config import Settings, load_settings
+from callnotes.contract import Data, Event, ImprovedEvent
 from callnotes.desktop import CallWatcher
 from callnotes.improver import Improver
 from callnotes.models import (
@@ -22,6 +26,7 @@ from callnotes.models import (
     CallInfo,
     Change,
     Decision,
+    Mode,
     Note,
     NoteId,
     Page,
@@ -32,12 +37,14 @@ from callnotes.models import (
     Task,
     TextBlock,
     Utterance,
+    call_status,
     requote,
 )
 from callnotes.offer import Area, place
-from callnotes.session import Idle, InCall, describe
+from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
+from callnotes.sources import DeviceNames
 from callnotes.store import Store
-from callnotes.view import Data, day, unheard
+from callnotes.view import day, unheard
 from callnotes.window import MAX_EVENTS, UI, Api, Events
 
 ME, THEM = Speaker.ME, Speaker.THEM
@@ -130,6 +137,7 @@ def test_answer_of_a_request_does_not_undo_what_happened_meanwhile(
 
     monkeypatch.setattr(session, "ask", slow)
     page = Idle(settings).ask(NAME, "x", None)
+    assert page is not None
     assert page.title == "Changed" and len(page.blocks) == 1
 
 
@@ -142,6 +150,7 @@ def test_every_event_and_kind_is_known_to_the_window(
         live.NewLine(LINES[0]),
         live.Hearing(ME, "I will"),
         live.NewNotes((), page),
+        live.Status(call_status(speech_ready=True, speech_ok=True, notes_ok=True)),
         live.Trouble("x"),
         audio.Silent(ME),
         audio.HeardAgain(ME),
@@ -152,10 +161,8 @@ def test_every_event_and_kind_is_known_to_the_window(
     json.dumps(events)
     assert events[2]["new"] == ["i1", "i2"]
     script = "".join(path.read_text(encoding="utf-8") for path in UI.glob("*.js"))
-    source = Path(window.__file__).read_text(encoding="utf-8")
-    desktop = Path(window.__file__).with_name("desktop.py").read_text(encoding="utf-8")
-    for name in set(re.findall(r'"type": "(\w+)"', source + desktop)):
-        assert f"case '{name}'" in script or f'case "{name}"' in script, name
+    for event_type in get_args(Event):
+        assert f'case "{event_type.type}"' in script, event_type
     called = re.findall(
         r"""api\(['"](\w+)['"]|change\(['"](\w+)['"]|pywebview\.api\.(\w+)\(""", script
     )
@@ -163,12 +170,17 @@ def test_every_event_and_kind_is_known_to_the_window(
         assert callable(getattr(Api, name, None)), name
 
 
+def test_types_for_the_window_are_up_to_date() -> None:
+    """React is checked against this file, so it must say what Python really sends."""
+    assert typescript.DESTINATION.read_text(encoding="utf-8") == typescript.write_types()
+
+
 def test_spoken_request_waits_for_enter() -> None:
-    """Stopping the microphone puts words in the line. Enter sends them."""
+    """Stopping the microphone only fills the line. Nothing there may send it."""
     page = (UI / "page.js").read_text(encoding="utf-8")
-    assert "ask(a.text)" not in page
-    assert 'id="send"' in page
-    assert "say.value = a.text" in page
+    heard = page.partition("async function heard()")[2].partition("\n}")[0]
+    assert 'api("heard"' in heard
+    assert not re.search(r"\bask\(|sendLine\(|api\(\s*[\"']ask", heard)
 
 
 def test_window_loads_nothing_from_the_internet() -> None:
@@ -286,12 +298,12 @@ def test_app_is_remembered_without_live_notes(
     """Otherwise nobody can tell later which app was silent."""
     given: list[str] = []
 
-    def write(_settings: Settings, _call: Any, _on_event: Any, app: str) -> None:
+    def write(_settings: Settings, _call: Any, _on_event: Any, app: str, **_kw: Any) -> None:
         """Note the app instead of making notes."""
         given.append(app)
 
     monkeypatch.setattr(pipeline, "write_notes", write)
-    api._improver.run(NAME, "Cursor")
+    api._improver.run(NAME, "Cursor", settings)
     assert given == ["Cursor"]
 
 
@@ -301,7 +313,7 @@ def test_recording_events_are_short_sentences() -> None:
     assert say(audio.Switched(ME, "Laptop", True)) == "Unplugged. Now using Laptop."
     assert say(audio.Switched(THEM, "Cliq", False)) == "Now recording Cliq."
     assert say(audio.Silent(ME)).endswith("Is it muted?")
-    assert report.headings("Asha")[1] == "For Asha"
+    assert report.headings(Mode.WORK, "Asha")[1] == "For Asha"
 
 
 def test_bad_argument_from_the_window_is_an_answer(api: Api) -> None:
@@ -347,35 +359,38 @@ def test_full_pass_runs_once_at_a_time(
     started, release = threading.Event(), threading.Event()
     calls: list[str] = []
 
-    def write(_settings: Settings, _call: Any, _on_event: Any, app: str) -> None:
+    def write(_settings: Settings, _call: Any, _on_event: Any, app: str, **_kw: Any) -> None:
         """Wait until the test lets the pass finish."""
         calls.append(app)
         started.set()
         release.wait(2)
 
     monkeypatch.setattr(pipeline, "write_notes", write)
-    emitted: list[Data] = []
-    improver = Improver(settings, emitted.append, lambda _page: {"page": None})
+    emitted: list[Event] = []
+    improver = Improver(settings, emitted.append, lambda _page: None)
     improver.queue(NAME)
     assert started.wait(2) and improver.is_running(NAME)
     improver.queue(NAME)
     release.set()
     improver.close()
     assert calls == [""]
-    assert emitted[0]["id"] == NAME and not improver.is_running(NAME)
+    assert isinstance(emitted[0], ImprovedEvent) and emitted[0].id == NAME
+    assert not improver.is_running(NAME)
 
 
 def test_full_pass_hides_the_inner_error(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     """A path or address in the exception must not reach the window."""
 
-    def fail(*_args: Any) -> None:
+    def fail(*_args: Any, **_kw: Any) -> None:
         """Fail with an internal detail."""
         raise RuntimeError("C:/secret/path")
 
     monkeypatch.setattr(pipeline, "write_notes", fail)
-    sent: list[Data] = []
-    Improver(api._settings, sent.append, lambda _page: {"page": None}).run(NAME, "Cursor")
-    assert sent[0]["problem"] == "The notes could not be improved. Your recording is safe."
+    sent: list[Event] = []
+    improver = Improver(api._settings, sent.append, lambda _page: None)
+    improver.run(NAME, "Cursor", api._settings)
+    assert isinstance(sent[0], ImprovedEvent)
+    assert sent[0].problem == "The notes could not be improved. Your recording is safe."
 
 
 def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path: Path) -> None:
@@ -389,3 +404,367 @@ def test_log_holds_problems_and_nothing_of_the_call(settings: Settings, tmp_path
     assert "Sending an event to the window: RuntimeError: window closed" in text
     assert "Started, data in" in text
     assert LINES[0].text not in text and SEND.content.text not in text
+
+
+def test_search_returns_the_spoken_sentence(api: Api) -> None:
+    """Not only the page that it is on."""
+    found = api.search("pricing")
+    assert found["hits"][0]["text"] == LINES[0].text
+
+
+def test_open_tasks_come_from_the_pages(api: Api) -> None:
+    """Ticking one uses the same function as the page."""
+    Store(api._settings).save(
+        Page(
+            PageId("2026-12-20_101500"),
+            "Later",
+            notes=(Note(NoteId("i1"), Task("Send text", ME, "Wed")),),
+        )
+    )
+    tasks = api.open_tasks()
+    assert tasks["mine"][0]["text"] == "Send text"
+    ticked = api.tick(tasks["mine"][0]["page"], tasks["mine"][0]["note"], True)
+    assert "error" not in ticked
+    assert api.open_tasks()["mine"] == []
+
+
+def test_stopped_request_changes_nothing(
+    api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its answer must neither appear now nor be found on the page later."""
+    from callnotes import session
+
+    started, released = threading.Event(), threading.Event()
+
+    def slow(*_args: Any) -> TextBlock:
+        """Wait until Stop has run."""
+        started.set()
+        released.wait(2)
+        return TextBlock(BlockId("b1"), "a table")
+
+    monkeypatch.setattr(session, "ask", slow)
+    before = api._store.load(NAME)
+    assert api.ask(NAME, "a table") == {}
+    assert started.wait(1)
+    assert api.stop_ask() == {}
+    released.set()
+    time.sleep(0.3)
+    assert not any(event.get("type") == "asked" for event in events)
+    assert api._store.load(NAME) == before
+
+
+def test_settings_page_hides_the_key(api: Api) -> None:
+    """The window can show whether a key is stored, never the key itself."""
+    view = api.settings_page()
+    assert view["has_api_key"] is False
+    assert "hush" not in json.dumps(view)
+
+
+def test_scripts_of_the_window_do_not_replace_each_other() -> None:
+    """They share one global scope. A second function of the same name wins without an error,
+    which once drew "undefined" instead of three settings."""
+    names = [
+        name
+        for script in UI.glob("*.js")
+        for name in re.findall(
+            r"^(?:async )?(?:function|const|let) (\w+)",
+            script.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    ]
+    assert len(names) > 50
+    assert {name for name in names if names.count(name) > 1} == set()
+
+
+@pytest.mark.parametrize(
+    ("before", "said", "together"),
+    [
+        ("", "Make a table.", "Make a table."),
+        ("Make a table.", "With three plans.", "Make a table with three plans."),
+        ("Make a table with...", "three plans.", "Make a table with three plans."),
+        ("Make a table of", "The three plans.", "Make a table of The three plans."),
+        ("Make a table.", "Priya is the owner.", "Make a table. Priya is the owner."),
+        ("Ek table banao.", "Aur usme price dikhao.", "Ek table banao aur usme price dikhao."),
+        ("Is it ready?", "And who tests it?", "Is it ready? And who tests it?"),
+        ("typed by hand ", "  and spoken.", "typed by hand and spoken."),
+    ],
+)
+def test_speech_goes_on_where_the_line_ends(before: str, said: str, together: str) -> None:
+    """A request takes a few breaths, and a name keeps its capital letter."""
+    assert add_spoken(before, said) == together
+
+
+def test_each_time_you_speak_adds_to_the_line(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When nothing was heard the answer is blank, so the window keeps what it has."""
+    words = ["Make a table.", "With three plans.", "", "And mark the cheapest."]
+
+    class Said(Speech):
+        """A microphone that heard the next words."""
+
+        def __init__(self) -> None:
+            """Open nothing."""
+
+        def finish(self) -> str:
+            """Return what was said."""
+            return words.pop(0)
+
+    line = ""
+    answers = []
+    for _ in range(4):
+        monkeypatch.setattr(api, "_speech", Said())
+        answers.append(api.heard(line)["text"])
+        line = answers[-1] or line
+    assert answers[2] == ""
+    assert line == "Make a table with three plans and mark the cheapest."
+    assert "error" in api.heard(5)
+
+
+def test_a_slow_list_of_models_does_not_look_like_no_answer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ollama answers at once, but listing many models took it 2 seconds."""
+
+    def get(url: str, **_: Any) -> None:
+        """Be too slow for the list, as with many models."""
+        if url.endswith("/api/tags"):
+            raise requests.Timeout
+
+    monkeypatch.setattr(requests, "get", get)
+    assert window._notes_ready(settings)
+
+
+def test_react_does_not_escape_text_that_it_escapes_itself() -> None:
+    """ "Q&A" was shown as "Q&amp;A", and correcting such a note would have saved that."""
+    source = Path(__file__).parents[1] / "web" / "src"
+    components = list(source.rglob("*.tsx"))
+    assert components
+    for path in components:
+        assert not re.search(r"\besc\(", path.read_text(encoding="utf-8")), path.name
+
+
+def test_settings_saved_during_a_call_are_used_after_it(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page shows them at once, and the running call keeps its own."""
+    later = replace(settings, your_name="Priya")
+    monkeypatch.setattr(window, "save_profile", lambda *_, **_kw: None)
+    monkeypatch.setattr(window, "load_settings", lambda: later)
+    monkeypatch.setattr(api, "is_in_call", lambda: True)
+    answer = api.save_settings({"YOUR_NAME": "Priya"})
+    assert answer["applied"] == "next" and answer["settings"]["your_name"] == "Priya"
+    assert api._settings.your_name == ""
+    call = object.__new__(InCall)
+    monkeypatch.setattr(api, "_end_call", lambda: call)
+    monkeypatch.setattr(InCall, "page", NAME)
+    monkeypatch.setattr(call, "picked", Picked("Cliq", "", ""), raising=False)
+    assert api._finish_call()
+    assert api._settings.your_name == "Priya"
+
+
+def test_modes_never_show_each_others_pages(api: Api, settings: Settings) -> None:
+    """Search, lists and tasks each read the pages in their own way."""
+    assert api.current_mode() == {"mode": "work"}
+    assert api.switch_mode("personal") == {"mode": "personal"}
+    assert api.pages()["pages"] == [] and api.search("pricing")["hits"] == []
+    assert api.open_tasks()["mine"] == [] and "error" in api.open(NAME)
+    assert api.add_topic("  Rust   ownership ") == {}
+    assert api.open_tasks()["mine"][0]["text"] == "Rust ownership"
+    api.switch_mode("work")
+    assert [page["heading"] for page in api.pages()["pages"]] == ["Launch"]
+    assert api.search("ownership")["hits"] == []
+    assert [task["text"] for task in api.open_tasks(True)["mine"]] == ["Send text"]
+    assert not (settings.data_dir / "personal" / "calls").exists()
+
+
+def test_mode_and_its_choices_are_remembered(api: Api, settings: Settings) -> None:
+    """The app for a lesson is another one than the app for a call."""
+    choices.save(settings, choices.Remembered("Cliq"))
+    api.switch_mode("personal")
+    assert choices.load(api._settings) == choices.Remembered()
+    choices.save(api._settings, choices.Remembered("chrome"))
+    assert choices.load(settings).app == "Cliq"
+    assert choices.load_mode(settings) is Mode.PERSONAL
+    (settings.data_dir / choices.MODE_FILE).write_text("nonsense", encoding="utf-8")
+    assert choices.load_mode(settings) is Mode.WORK
+    assert "error" in api.switch_mode("nonsense")
+
+
+def test_mode_cannot_change_while_recording(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rest of the call would be looked for in the wrong place."""
+    monkeypatch.setattr(api, "_state", object.__new__(InCall))
+    assert "End the recording" in api.switch_mode("personal")["error"]
+    assert api.mode is Mode.WORK
+
+
+def test_saving_settings_keeps_the_mode(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings are read again from files that do not know the mode."""
+    monkeypatch.setattr(window, "save_profile", lambda *_, **_kw: None)
+    monkeypatch.setattr(window, "load_settings", lambda: replace(settings, your_name="Priya"))
+    api.switch_mode("personal")
+    api.save_settings({"YOUR_NAME": "Priya"})
+    assert api._settings.your_name == "Priya" and api.mode is Mode.PERSONAL
+
+
+def test_topic_gets_a_page_that_takes_notes(api: Api) -> None:
+    """Two topics added in the same second must both be kept."""
+    api.switch_mode("personal")
+    api.add_topic("Closures")
+    api.add_topic("Generators")
+    assert "error" in api.add_topic("  ")
+    tasks = api.open_tasks()["mine"]
+    assert {task["heading"] for task in tasks} == {"Closures", "Generators"}
+    page = api.open(tasks[0]["page"])["page"]
+    assert page["mode"] == "personal" and page["opening"] == []
+    page = api.add_note(page["id"], "Yield: pauses a function")["page"]
+    page = api.add_task(page["id"], "Read about send")["page"]
+    assert [note["group"] for note in page["notes"]] == ["To learn", "Key ideas", "To learn"]
+    assert page["opening"][0][0] == "1 key idea. "
+
+
+def test_answer_reaches_its_page_after_switching(
+    api: Api, events: list[Data], settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The words of a request are never lost, but the other mode does not show them."""
+    from callnotes import session
+
+    def slow(*_: Any) -> TextBlock:
+        """Go to the other mode before answering."""
+        api.switch_mode("personal")
+        return TextBlock(BlockId("b1"), "answer")
+
+    monkeypatch.setattr(session, "ask", slow)
+    api._run_ask(0, NAME, "x", None)
+    assert events == []
+    assert len(Store(settings).load(NAME).blocks) == 1
+
+
+def test_calls_of_both_modes_are_finished_after_a_restart(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window opens in one of them, and the other must not wait for that."""
+    done: list[tuple[Mode, str]] = []
+    unfinished = Page(PageId("2026-01-06_090000"), call=CallInfo("", None, 1, is_final=False))
+    for mode in Mode:
+        store = Store(replace(settings, mode=mode))
+        store.save(unfinished)
+        for speaker in Speaker:
+            with wav.open_writer(store.folder(unfinished.id).audio(speaker)) as writer:
+                writer.writeframes(b"\0" * 320)
+
+    def write(used: Settings, call: Any, *_: Any, **_kw: Any) -> None:
+        """Remember which recording was used."""
+        done.append((used.mode, call.folder.parent.parent.name))
+
+    monkeypatch.setattr(pipeline, "write_notes", write)
+    improver = Improver(settings, lambda _event: None, lambda _page: None)
+    improver.resume()
+    improver.close()
+    assert (Mode.PERSONAL, "personal") in done
+    assert len(done) == 2
+
+
+def test_open_call_app_is_not_suggested_for_a_lesson(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recording it would miss the video. What was chosen for lessons still counts."""
+    monkeypatch.setattr("callnotes.apps.list_apps", lambda: [App("Cliq", 1)])
+    monkeypatch.setattr("callnotes.apps.apps_using_microphone", lambda: {"Cliq"})
+    monkeypatch.setattr("callnotes.sources.device_names", lambda **_: DeviceNames("", ()))
+    monkeypatch.setattr(window, "_ready_line", lambda *_: ("Ready.", False))
+    assert api.start_page()["app"] == "Cliq"
+    api.switch_mode("personal")
+    assert api.start_page()["app"] == ""
+    assert api.choose("app", "chrome")["app"] == "chrome"
+    api.switch_mode("work")
+    assert api.start_page()["app"] == "Cliq"
+
+
+def files_of(folder: Path) -> dict[str, bytes]:
+    """Read every file of a page, by its place in the folder."""
+    return {
+        str(path.relative_to(folder)): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_moved_page_takes_everything_along_and_back(api: Api, settings: Settings) -> None:
+    """The recording, the conversation and what can be undone belong to it."""
+    api.tick(NAME, "i1", True)
+    home = settings.data_dir / "calls" / NAME
+    (home / "me.wav").write_bytes(b"sound")
+    before = files_of(home)
+    assert api.move_page(NAME, "personal") == {}
+    assert "error" in api.open(NAME) and not home.exists()
+    api.switch_mode("personal")
+    page = api.open(NAME)["page"]
+    assert [note["group"] for note in page["notes"]] == ["To learn", "Decided"]
+    assert page["can_undo"] and page["lines"]
+    assert api.pages()["pages"][0]["about"].startswith("Launch <b>.")
+    assert api.move_page(NAME, "work") == {}
+    assert files_of(home) == before
+
+
+def test_copy_and_original_live_and_die_apart(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleting or changing one must never touch the other."""
+    monkeypatch.setattr("callnotes.store.recycle", shutil.rmtree)
+    assert api.copy_page(NAME, "personal") == api.copy_page(NAME, "personal") == {}
+    api.switch_mode("personal")
+    first, second = (page["id"] for page in api.pages()["pages"])
+    assert len({NAME, first, second}) == 3  # events name a page, so names are never shared
+    api.tick(first, "i1", True)
+    assert api.delete(second) == {}
+    api.switch_mode("work")
+    assert not api.open(NAME)["page"]["notes"][0]["content"]["done"]
+    assert api.delete(NAME) == {}
+    api.switch_mode("personal")
+    copied = api.open(first)["page"]
+    assert copied["notes"][0]["content"]["done"] and copied["lines"]
+    assert Store(api._settings).folder(PageId(first)).started is not None
+
+
+def test_moving_never_replaces_a_page(api: Api, settings: Settings) -> None:
+    """One with the same name can come back from the recycle bin."""
+    personal = Store(replace(settings, mode=Mode.PERSONAL))
+    personal.save(Page(NAME, "Another", call=CallInfo("", None, 1)))
+    assert api.move_page(NAME, "personal") == {}
+    assert {info.page.title for info in personal.list() if info.page} == {"Launch", "Another"}
+
+
+def test_page_in_use_stays_where_it_is(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Something is still writing to it, and would not find it any more."""
+    assert "error" in api.move_page(NAME, "work")
+    assert "error" in api.move_page("missing", "personal")
+    monkeypatch.setattr(api, "_asked_page", NAME)
+    assert "Wait for the answer" in api.move_page(NAME, "personal")["error"]
+    monkeypatch.setattr(api._improver, "is_running", lambda _page: True)
+    for answer in (api.move_page(NAME, "personal"), api.copy_page(NAME, "personal")):
+        assert "Wait until the notes" in answer["error"]
+    monkeypatch.setattr(api._improver, "is_running", lambda _page: False)
+    monkeypatch.setattr(api, "_state", object.__new__(InCall))
+    monkeypatch.setattr(InCall, "page", NAME)
+    assert "End the call" in api.move_page(NAME, "personal")["error"]
+    assert Store(api._settings).has_page(NAME)
+
+
+def test_copy_that_fails_leaves_nothing_behind(
+    api: Api, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such as when the disk is full in the middle of a recording."""
+
+    def fail(_source: Path, target: Path) -> None:
+        """Write a part, and stop."""
+        target.mkdir(parents=True)
+        raise OSError("disk full")
+
+    monkeypatch.setattr("callnotes.store.shutil.copytree", fail)
+    assert "error" in api.copy_page(NAME, "personal")
+    assert not files_of(settings.data_dir / "personal")
+    assert not list((settings.data_dir / "personal").iterdir())
+    assert Store(settings).has_page(NAME)

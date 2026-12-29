@@ -85,6 +85,8 @@ def check_summary_provider(settings: Settings) -> None:
 
     Only Ollama is asked whether it has the model. Other providers do not list them all.
     """
+    if not settings.uses_notes:
+        return
     is_ollama = settings.summary_provider == "ollama"
     url = settings.summary_url + ("/api/tags" if is_ollama else "/models")
     try:

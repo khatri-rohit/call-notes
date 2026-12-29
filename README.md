@@ -33,10 +33,7 @@ and no app needs connecting.
 ```
 git clone https://github.com/khatri-rohit/call-notes.git
 cd call-notes
-cp .env.example .env
 ```
-
-**No NVIDIA GPU?** Open `.env` and change `SPEECH_DEVICE=cuda` to `SPEECH_DEVICE=cpu`.
 
 ### 3. Get the models
 
@@ -44,6 +41,13 @@ Start Docker Desktop and Ollama, then run:
 
 ```
 ollama pull qwen3.5:4b
+uv run callnotes-app
+```
+
+The window asks three things: your name, who writes the notes, and how speech is recognised.
+**No NVIDIA GPU?** Choose "Processor" in the last one. Then load the speech model:
+
+```
 uv run callnotes start
 ```
 
@@ -69,9 +73,17 @@ the video. Press **Enter**, and the notes open in your browser. If a meter stays
 uv run callnotes-app
 ```
 
-Choose the app and your microphone in the sentence, then press **Start**. While you talk, tasks,
-decisions and open questions appear, and **Conversation** shows every line with the important words
-marked. Click the app's name at the bottom to record something else, without stopping the call.
+The first time, the window asks your name, who writes the notes, and whether speech is ready.
+Later, **Settings** is at the top. What you change there
+wins over a `.env` file, so the window alone is enough.
+
+Choose the app and your microphone in the sentence, then press **Start**. Open tasks from every
+call sit on this page. Search finds the sentence, not the names of JSON fields.
+
+While you talk, tasks, decisions and open questions appear, and **Conversation** shows every line
+with the important words marked. **Mark** keeps the last line as your note. Type anywhere to add
+one. **All notes** looks something up without ending the call. Click the app's name at the bottom
+to record something else, without stopping the call. Ctrl + Alt + M marks from anywhere.
 
 After **End call**, the notes are made again from the full recording. Then you can:
 
@@ -80,17 +92,43 @@ After **End call**, the notes are made again from the full recording. Then you c
   name. The app never changes a note that you touched,
 - ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
   a chart. Type it and press **Enter**. Or press **Speak**, say it, press again, then Enter.
-  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter,
+  Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter. Speak
+  again to go on: the new words are added to what is there.
+  **Stop** drops a request that is taking too long,
 - click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
 - go back with **Undo** or Ctrl + Z.
 
 **New page** is the same without a call. Closing the window leaves an icon near the clock. From
 there, call-notes offers to take notes when the app you chose begins to use your microphone. If you
 never chose one, or chose all sound, any known call app counts. The offer stays above other windows.
-Ctrl + Alt + N opens the window. To quit, click the icon with the right mouse button. A recording
-starts only when you say so.
+Ctrl + Alt + N opens the window. Ctrl + Alt + M marks during a call. To quit, click the icon with
+the right mouse button. A recording starts only when you say so.
+
+New users without a `.env` keep files in `%LOCALAPPDATA%\call-notes`. The window saves settings in
+`%APPDATA%\call-notes`. An API key goes to Windows Credential Manager, never into that file. If
+there is a `.env`, it gives the values that you did not change in the window.
 
 To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.exe` in this folder.
+
+### Personal mode, for learning
+
+**Work | Personal** at the top of the start page switches between two separate places. Notes, search, tasks
+and the chosen app of one never show in the other. You cannot switch while recording.
+
+- **To learn** is your list of topics. Type one and press **Enter**: it gets a page of its own for notes,
+  tables and diagrams. Tick it when you have learned it.
+- **Start** records a lesson, a video or a talk. Its notes are key ideas, things to learn next, and what is
+  still unclear.
+- Ask for an explanation, a study plan or a diagram in the line. Here the model may use what it knows, so
+  check what matters. In Work it only uses your page.
+
+**Move to Personal** and **Copy to Personal** are at the bottom of every page, and **Move to Work** and
+**Copy to Work** in the other mode. The recording, the conversation and the history go along. A copy is
+separate: changing or deleting one never touches the other. Notes stay as they are; **Improve again** makes
+them new in the style of the mode they are in now.
+
+Personal pages are in the `personal` folder of your data folder. The commands below only see Work, so
+`clean` never deletes personal pages.
 
 ## Choose what gets recorded
 
@@ -210,18 +248,19 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | `uv run callnotes record --app cliq` | Record only that app and your microphone                                |
 | `uv run callnotes apps`              | List the apps that can be recorded                                      |
 | `uv run callnotes devices`           | List microphones and speakers                                           |
-| `uv run callnotes check-model`       | Test the summary model with a made-up call                              |
+| `uv run callnotes check-model`       | Test the summary model with made-up calls, 3 times. `--runs 5` for more |
 | `uv run callnotes settings`          | Check your settings and show the active values                          |
 | `uv run callnotes status`            | Show whether the speech container runs, and disk use                    |
 | `uv run callnotes start`             | Start the speech container early, which saves time after the call       |
 | `uv run callnotes stop`              | Stop it, to free GPU and memory                                         |
 | `uv run callnotes clean calls`       | Permanently delete all recordings and notes, after asking               |
 | `uv run callnotes clean pages`       | Permanently delete pages without a call, after asking                   |
-| `uv run callnotes clean models`      | Delete the speech model, after asking. `all` deletes everything         |
+| `uv run callnotes clean models`      | Delete the speech model, after asking. `all` also deletes all of Work  |
 
 ## Settings
 
-Settings live in `.env`, which is not in Git, so your own values stay private. Any line you
+Most settings are in the window, and what you change there wins. All of them can get a first value
+in a file called `.env`, which you make with `cp .env.example .env`. It is not in Git, so your own values stay private. Any line you
 leave out uses the default from [.env.example](.env.example). Mistakes are reported before
 a recording starts.
 
@@ -242,7 +281,7 @@ a recording starts.
 | `SUMMARY_PROVIDER`      | `ollama`, or `openai` for any OpenAI-compatible provider                                |
 | `SUMMARY_URL`           | Address of the provider                                                                 |
 | `SUMMARY_MODEL`         | Model that writes the notes                                                             |
-| `SUMMARY_API_KEY`       | Secret key for a cloud provider. Keep it in `.env` only                                 |
+| `SUMMARY_API_KEY`       | Secret key for a cloud provider. The window keeps it in Windows Credential Manager      |
 | `SUMMARY_LANGUAGE`      | Language the notes are written in                                                       |
 | `YOUR_NAME`             | Your name on calls, so tasks given to you by name count as yours                        |
 
@@ -335,6 +374,7 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `codec.py`         | Turns a page into JSON and back                                     |
 | `report.py`        | A page to Markdown, and its opening sentence                        |
 | `store.py`         | Saves, finds and undoes pages. Reads calls from older versions      |
+| `review.py`        | A second look at notes: corrects opposites, shortens the live list  |
 | `samples.py`       | Made-up calls that `check-model` uses                               |
 | `page.py`          | A page to the web page, using `page.html`                           |
 | `clipboard.py`     | Copies text                                                         |
@@ -365,7 +405,7 @@ uv run pytest
 
 ## Uninstall
 
-This permanently deletes your calls as well.
+This permanently deletes your calls and personal pages as well.
 
 1. Run `uv run callnotes clean all`.
 2. Delete the project folder and the `call-notes-data` folder next to it.

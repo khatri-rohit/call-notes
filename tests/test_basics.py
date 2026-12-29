@@ -10,7 +10,7 @@ from callnotes import apps, wav
 from callnotes.apps import App, follow_sound, match_app
 from callnotes.audio import missing_samples
 from callnotes.cli import build_parser
-from callnotes.config import load_settings
+from callnotes.config import load_settings, locked_names, needs_setup, save_profile
 from callnotes.models import CallNotesError, Speaker, Utterance
 from callnotes.report import format_transcript
 from callnotes.sources import AudioDevice, match_name
@@ -38,7 +38,11 @@ def test_silent_gap_is_filled_but_jitter_is_not() -> None:
 
 def test_pause_starts_a_new_line() -> None:
     """A reply from the other side fits into the pause, so the line must break there."""
-    words = [word(" move", 6.4, 7.0), word(" it", 7.0, 7.2), word(" agreed", 17.8, 19.0)]
+    words = [
+        word(" move", 6.4, 7.0),
+        word(" it", 7.0, 7.2),
+        word(" agreed", 17.8, 19.0),
+    ]
     assert list(group_words(words)) == [(6.4, "move it"), (17.8, "agreed")]
 
 
@@ -76,6 +80,51 @@ def test_recordings_keep_their_file_names(tmp_path: Path) -> None:
 def test_defaults_work_and_keep_data_on_this_pc(tmp_path: Path) -> None:
     """A new user without .env must get valid settings that do not use the cloud."""
     assert not load_settings(tmp_path, {}).uses_cloud_summary
+
+
+def test_notes_can_be_turned_off(tmp_path: Path) -> None:
+    """Recording still works when nobody writes notes yet."""
+    settings = load_settings(tmp_path, {"CALLNOTES_SUMMARY_PROVIDER": "none"})
+    assert not settings.uses_notes and not settings.uses_cloud_summary
+
+
+def test_what_was_changed_in_the_window_wins(tmp_path: Path) -> None:
+    """.env gives the values to begin with, and only a variable of this run is stronger."""
+    env = {"APPDATA": str(tmp_path / "roam"), "CALLNOTES_DATA_DIR": str(tmp_path)}
+    (tmp_path / ".env").write_text("YOUR_NAME=Sam\nLANGUAGE=hi\n", encoding="utf-8")
+    assert load_settings(tmp_path, env).your_name == "Sam"
+    save_profile({"YOUR_NAME": "Priya"}, root=tmp_path, environment=env)
+    settings = load_settings(tmp_path, env)
+    assert (settings.your_name, settings.language) == ("Priya", "hi")
+    fixed = env | {"CALLNOTES_YOUR_NAME": "Asha"}
+    assert load_settings(tmp_path, fixed).your_name == "Asha"
+    assert locked_names(fixed) == {"DATA_DIR", "YOUR_NAME"}
+    assert not needs_setup(tmp_path, env)
+
+
+def test_settings_still_work_when_env_is_deleted(tmp_path: Path) -> None:
+    """The window alone must be enough."""
+    env = {"APPDATA": str(tmp_path / "roam"), "LOCALAPPDATA": str(tmp_path / "local")}
+    (tmp_path / ".env").write_text("SUMMARY_MODEL=old\n", encoding="utf-8")
+    save_profile({"SUMMARY_MODEL": "new"}, root=tmp_path, environment=env)
+    (tmp_path / ".env").unlink()
+    assert load_settings(tmp_path, env).summary_model == "new"
+    assert not needs_setup(tmp_path, env)
+
+
+def test_new_user_without_env_uses_the_windows_folder(tmp_path: Path) -> None:
+    """Developers with .env keep their data where it is."""
+    local = tmp_path / "local"
+    roam = tmp_path / "roam"
+    env = {"LOCALAPPDATA": str(local), "APPDATA": str(roam)}
+    settings = load_settings(tmp_path, env)
+    assert settings.data_dir == (local / "call-notes").resolve()
+    assert needs_setup(tmp_path, env)
+
+
+def test_window_switch_is_not_a_setting(tmp_path: Path) -> None:
+    """CALLNOTES_WINDOW chooses the trial React page; it is not a setting."""
+    load_settings(tmp_path, {"CALLNOTES_WINDOW": "web"})
 
 
 def test_env_file_beats_defaults_and_variables_beat_env_file(tmp_path: Path) -> None:
@@ -168,7 +217,8 @@ def test_only_stock_phrases_without_speech_are_dropped(
 
 
 @pytest.mark.parametrize(
-    ("ratio", "seconds", "invented"), [(14.6, 0.1, True), (14.6, 2.0, False), (1.4, 0.1, False)]
+    ("ratio", "seconds", "invented"),
+    [(14.6, 0.1, True), (14.6, 2.0, False), (1.4, 0.1, False)],
 )
 def test_loop_in_a_silence_is_dropped(ratio: float, seconds: float, invented: bool) -> None:
     """Whisper repeated a sentence seven times within half a second. Somebody who really
@@ -241,7 +291,9 @@ def test_recording_follows_the_process_that_makes_sound(
     assert apps.process_to_record(CLIQ) == expected
 
 
-def test_program_inside_an_app_is_not_recorded_instead(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_program_inside_an_app_is_not_recorded_instead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """call-notes was started in Cursor's terminal and recorded itself for a whole call."""
     voice, terminal, other = (40, 10, 1), (os.getpid(), 21, 20, 10, 1), (30, 25, 10, 1)
     assert follow_sound(10, [terminal, voice]) == 10
@@ -256,7 +308,9 @@ def test_restarted_app_is_found_again(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(apps, "_sound_sessions", dict)
     monkeypatch.setattr(apps, "_process_names", lambda: {30: "Cliq", 31: "Other"})
     monkeypatch.setattr(
-        apps, "_running_apps", lambda _, ids: [App("Cliq", process_id) for process_id in ids]
+        apps,
+        "_running_apps",
+        lambda _, ids: [App("Cliq", process_id) for process_id in ids],
     )
     assert apps.process_to_record(CLIQ) == 30
     monkeypatch.setattr(apps, "_process_names", dict)
@@ -267,3 +321,15 @@ def test_app_and_speaker_cannot_be_combined() -> None:
     """Both say who "Them" is, so giving both is a mistake."""
     with pytest.raises(SystemExit):
         build_parser().parse_args(["record", "--app", "cliq", "--speaker", "3"])
+
+
+@pytest.mark.parametrize("name", ["SUMMARY_PROVIDER", "SUMMARY_LANGUAGE", "DATA_DIR"])
+def test_settings_that_would_stop_the_next_start_are_not_saved(
+    tmp_path: Path, name: str
+) -> None:
+    """The window could not be opened to correct them."""
+    environment = {"APPDATA": str(tmp_path / "a"), "LOCALAPPDATA": str(tmp_path / "l")}
+    save_profile({"YOUR_NAME": "Sam"}, root=tmp_path, environment=environment)
+    with pytest.raises(CallNotesError, match=name):
+        save_profile({"YOUR_NAME": "Asha", name: ""}, root=tmp_path, environment=environment)
+    assert load_settings(tmp_path, environment).your_name == "Sam"
