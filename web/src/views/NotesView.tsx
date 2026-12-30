@@ -1,15 +1,21 @@
-import { addNote, changePage, explain } from "../actions/page";
+import { useRef } from "react";
+import { moveNote, sectionsOf, stepNote, stepSection } from "../actions/move";
+import { addNote, changePage, explain, removeNote } from "../actions/page";
 import { Editable } from "../components/Editable";
-import type { NotesPage, NoteView } from "../contract";
+import { Handle } from "../components/Handle";
+import type { NoteId, NotesPage, NoteView } from "../contract";
+import { startDrag, type Drop } from "../lib/drag";
 import { isFrom } from "../lib/quotes";
 import { updatePage, type OpenPage } from "../state";
 import { SpokenLine } from "./ConversationView";
 
 /** The notes of a call: what is to be done on the left, and the rest on the right. */
 export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
-  const [mine, theirs, ...others] = page.headings;
   const isEmpty = !page.notes.length;
   const isPersonal = page.mode === "personal";
+  // While something is dragged, empty sections show that it can go there too.
+  const sections = sectionsOf(page).filter(({ notes }) => open.isMoving || notes.length);
+  const left = page.headings.slice(0, 2);
   if (isEmpty && page.is_live)
     return (
       <p className="soft" style={{ fontSize: 21 }}>
@@ -40,13 +46,21 @@ export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
       ) : (
         <div className="cols">
           <div>
-            <Groups names={[mine, theirs]} open={open} page={page} />
+            <Groups
+              sections={sections.filter(({ name }) => left.includes(name))}
+              open={open}
+              page={page}
+            />
             {isPersonal && !page.is_live && (
               <Add kind="task" label="Add something to learn" open={open} />
             )}
           </div>
           <div>
-            <Groups names={others} open={open} page={page} />
+            <Groups
+              sections={sections.filter(({ name }) => !left.includes(name))}
+              open={open}
+              page={page}
+            />
             <Add kind="note" label={isPersonal ? "Add an idea" : "Add a note"} open={open} />
           </div>
         </div>
@@ -55,13 +69,33 @@ export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
   );
 }
 
-function Groups({ names, open, page }: { names: string[]; open: OpenPage; page: NotesPage }) {
-  return names
-    .map((name) => ({ name, notes: page.notes.filter((note) => note.group === name) }))
-    .filter(({ notes }) => notes.length)
-    .map(({ name, notes }) => (
-      <section key={name}>
+type Section = ReturnType<typeof sectionsOf>[number];
+
+function Groups({
+  sections,
+  open,
+  page,
+}: {
+  sections: Section[];
+  open: OpenPage;
+  page: NotesPage;
+}) {
+  const shown = sectionsOf(page).filter(({ notes }) => notes.length);
+  return sections.map(({ name, notes }) => (
+    <section key={name} data-group={name}>
+      <div className="title">
         <h2>{name}</h2>
+        {!page.is_live && notes.length > 0 && shown.length > 1 && (
+          <SectionButtons
+            page={page}
+            name={name}
+            isFirst={shown[0].name === name}
+            isLast={shown.at(-1)?.name === name}
+          />
+        )}
+      </div>
+      <div className="card">
+        {!notes.length && <p className="soft drop-here">Drop here</p>}
         {notes.map((note) => (
           <Note
             key={note.id}
@@ -72,8 +106,51 @@ function Groups({ names, open, page }: { names: string[]; open: OpenPage; page: 
             isReached={open.reached === note.id}
           />
         ))}
-      </section>
-    ));
+      </div>
+    </section>
+  ));
+}
+
+const SectionButtons = ({
+  page,
+  name,
+  isFirst,
+  isLast,
+}: {
+  page: NotesPage;
+  name: string;
+  isFirst: boolean;
+  isLast: boolean;
+}) => (
+  <span className="steps">
+    {([-1, 1] as const).map((step) => (
+      <button
+        key={step}
+        aria-label={`Move the section ${name} ${step < 0 ? "up" : "down"}`}
+        title={
+          step < 0
+            ? "Move this section up, on every page"
+            : "Move this section down, on every page"
+        }
+        disabled={step < 0 ? isFirst : isLast}
+        onClick={() => void stepSection(page, name, step)}
+      >
+        <svg viewBox="0 0 16 10" width="14" height="9" aria-hidden="true">
+          <path d={step < 0 ? "M1.5 8.5 8 2l6.5 6.5" : "M1.5 1.5 8 8l6.5-6.5"} />
+        </svg>
+      </button>
+    ))}
+  </span>
+);
+
+/** Move a note to where it was dropped: beside another one, or into an empty section. */
+function dropNote(page: NotesPage, id: NoteId, { element, side }: Drop) {
+  const name = element.closest<HTMLElement>("section")?.dataset.group;
+  const section = sectionsOf(page).find((candidate) => candidate.name === name);
+  if (!section) return;
+  const at = section.notes.findIndex((note) => note.id === element.dataset.n);
+  const before = side === "inside" ? undefined : section.notes[side === "after" ? at + 1 : at];
+  void moveNote(page, id, section.name, before?.id ?? null);
 }
 
 function Note({
@@ -90,11 +167,12 @@ function Note({
   isReached: boolean;
 }) {
   const isLive = page.is_live;
+  const box = useRef<HTMLDivElement>(null);
   const task = content.kind === "task" ? content : null;
   const source = page.lines.filter((line) => quotes.some((quote) => isFrom(quote, line)));
   const classes = ["it", !task && "plain", task?.done && "ok", isReached && "at"];
   return (
-    <div className={classes.filter(Boolean).join(" ")} data-n={id}>
+    <div ref={box} className={classes.filter(Boolean).join(" ")} data-n={id}>
       {task && (
         <button
           role="checkbox"
@@ -110,7 +188,11 @@ function Note({
           text={content.text}
           isFixed={isLive}
           isMarked={isFresh}
-          onSave={async (typed, isChanged) => isChanged && changePage("rewrite", id, typed)}
+          onSave={async (typed, isChanged) => {
+            if (!isChanged) return;
+            if (typed) await changePage("rewrite", id, typed);
+            else await removeNote(id);
+          }}
         />
         {task?.deadline && (
           <>
@@ -133,13 +215,39 @@ function Note({
           </>
         )}
       </div>
-      {source.length > 0 ? (
-        <button className="why" aria-expanded={isExplained} onClick={() => explain(id)}>
-          {isExplained ? "Hide" : "Why?"}
-        </button>
-      ) : (
-        <span />
-      )}
+      <div className="tools">
+        {source.length > 0 && (
+          <button className="why" aria-expanded={isExplained} onClick={() => explain(id)}>
+            {isExplained ? "Hide" : "Why?"}
+          </button>
+        )}
+        {!isLive && (
+          <>
+            <button
+              className="why"
+              aria-label={`Remove note: ${content.text}`}
+              onClick={() => void removeNote(id)}
+            >
+              Remove
+            </button>
+            <Handle
+              label={content.text}
+              onStep={(step) => void stepNote(page, id, step)}
+              onDrag={(event) =>
+                startDrag(event, {
+                  source: box.current,
+                  items: ".it[data-n]",
+                  zones: "section[data-group]",
+                  label: content.text,
+                  onStart: () => updatePage(() => ({ isMoving: true })),
+                  onEnd: () => updatePage(() => ({ isMoving: false })),
+                  onDrop: (drop) => dropNote(page, id, drop),
+                })
+              }
+            />
+          </>
+        )}
+      </div>
       {isExplained && (
         <div className="src">
           {source.map((line) => (

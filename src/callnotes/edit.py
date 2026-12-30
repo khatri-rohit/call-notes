@@ -123,6 +123,32 @@ def remove_note(page: Page, note: NoteId) -> Page:
     return replace(page, notes=tuple(n for n in page.notes if n.id != note))
 
 
+def move_note(
+    page: Page, note: NoteId, before: NoteId | None, change: Callable[[Content], Content]
+) -> Page:
+    """Put a note before another one, or at the end, and let change() fit it to its new
+    heading. The note is the user's from then on, so the full pass keeps its place."""
+    moved = next((n for n in page.notes if n.id == note), None)
+    if moved is None:
+        raise CallNotesError("This note is no longer on the page.")
+    if before == note:
+        return page
+    placed = replace(moved, content=change(moved.content), is_mine=True)
+    others = [n for n in page.notes if n.id != note]
+    at = next((i for i, n in enumerate(others) if n.id == before), len(others))
+    return replace(page, notes=(*others[:at], placed, *others[at:]))
+
+
+def move_block(page: Page, block: BlockId, before: BlockId | None) -> Page:
+    """Put a block before another one, or at the end."""
+    moved = find_block(page, block)
+    if before == block:
+        return page
+    others = [b for b in page.blocks if b.id != block]
+    at = next((i for i, b in enumerate(others) if b.id == before), len(others))
+    return replace(page, blocks=(*others[:at], moved, *others[at:]))
+
+
 def new_block_id(page: Page) -> BlockId:
     """Return an id that no block of this page has."""
     return BlockId(f"b{_next_number((b.id for b in page.blocks), 'b')}")

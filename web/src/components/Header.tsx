@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { followCall } from "../actions/call";
-import { changePage, copyPage, showConversation } from "../actions/page";
+import { changePage, copyPage, goBack, showConversation } from "../actions/page";
 import { openSettings } from "../actions/settings";
 import { makePage, openStart, switchMode } from "../actions/start";
 import type { Mode } from "../contract";
-import { useAppState, type OpenPage } from "../state";
+import { openPage, useAppState, type OpenPage } from "../state";
 
 export function Header() {
   return (
@@ -23,10 +23,16 @@ function Buttons(): ReactNode {
     case "setup":
       return <b>call-notes</b>;
     case "settings":
-      return <Back />;
+      return (
+        <>
+          <Back />
+          <AllNotes />
+        </>
+      );
     case "start":
       return (
         <>
+          <Back />
           <b>call-notes</b>
           {!call && <Modes />}
           <span className="push" />
@@ -40,8 +46,10 @@ function Buttons(): ReactNode {
           )}
         </>
       );
-    case "page":
-      return <PageButtons open={view} />;
+    case "page": {
+      const open = openPage();
+      return open && <PageButtons open={open} />;
+    }
   }
 }
 
@@ -64,7 +72,18 @@ function Modes() {
   );
 }
 
-const Back = () => <button onClick={() => void openStart()}>All notes</button>;
+const AllNotes = () => <button onClick={() => void openStart()}>All notes</button>;
+
+/** To where the user was before, if there is such a place. */
+const Back = () =>
+  useAppState().trail.length > 0 && (
+    <button className="back" title="Alt + Left" onClick={() => void goBack()}>
+      <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true">
+        <path d="M8.5 1.5 2 8l6.5 6.5" />
+      </svg>
+      Back
+    </button>
+  );
 
 function PageButtons({ open: { page, isConversation } }: { open: OpenPage }) {
   const isNotes = page.state === "page";
@@ -72,6 +91,7 @@ function PageButtons({ open: { page, isConversation } }: { open: OpenPage }) {
   return (
     <>
       <Back />
+      <AllNotes />
       {isNotes && page.mode === "personal" && <span className="soft">Personal</span>}
       {isNotes && page.is_call ? (
         <div className="fold push" role="group" aria-label="View">
@@ -86,7 +106,14 @@ function PageButtons({ open: { page, isConversation } }: { open: OpenPage }) {
         <span className="push" />
       )}
       {isNotes && page.can_undo && !isLive && (
-        <button onClick={() => void changePage("undo")}>Undo</button>
+        <button title="Ctrl + Z" onClick={() => void changePage("undo")}>
+          Undo
+        </button>
+      )}
+      {isNotes && page.can_redo && !isLive && (
+        <button title="Ctrl + Y" onClick={() => void changePage("redo")}>
+          Redo
+        </button>
       )}
       {(page.state === "text" || (isNotes && !isLive)) && (
         <button onClick={() => void copyPage()}>Copy</button>

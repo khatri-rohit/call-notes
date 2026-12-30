@@ -1,13 +1,14 @@
 import { ask } from "../python";
 import { current, update } from "../state";
 import { notify } from "../toast";
+import { go } from "./go";
 import { openStart } from "./start";
 
 const KEY = "SUMMARY_API_KEY";
 
 export async function openSettings() {
   const settings = await ask("settings_page");
-  if (settings) update({ view: { kind: "settings", settings } });
+  if (settings) go({ kind: "settings", settings });
 }
 
 export async function saveSetting(name: string, value: string) {

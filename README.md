@@ -90,13 +90,29 @@ After **End call**, the notes are made again from the full recording. Then you c
 - point at a note and press **Why?** to see the words behind it,
 - tick a task, or click any text to correct it: a note, a date, the title or the other person's
   name. The app never changes a note that you touched,
-- ask for something in the line at the bottom: a message, a table, a flowchart, a system diagram or
+- ask for something in the floating line: a message, a table, a flowchart, a system diagram or
   a chart. Type it and press **Enter**. Or press **Speak**, say it, press again, then Enter.
   Holding Speak or Ctrl + Space puts the words in the line; they are not sent until Enter. Speak
   again to go on: the new words are added to what is there.
   **Stop** drops a request that is taking too long,
 - click a part and say what to change. Drag a box to move it, or click it to rename or remove it,
-- go back with **Undo** or Ctrl + Z.
+- drag a note, a table or a diagram by its six dots to move it. Under another heading a note becomes that
+  kind, such as a decision. The arrows beside a heading move the whole section, on every page,
+- go back with **Undo** or Ctrl + Z, and forward with **Redo** or Ctrl + Y. **Back** or Alt + Left shows where
+  you were before.
+
+### Several notes at once
+
+Every note that you open gets a tab. The button at the right end of the floating line chooses what a request
+is about: **This note**, **Several** or **All notes**. With **Several**, each chosen note is changed on its own, or
+you get one answer from all of them. That answer is a new page, which shows the exact words and the notes it
+comes from. The same button lists what is running, and stops it.
+
+With a cloud model, the words of all chosen notes are sent to it. For **All notes** those are the 8 that fit your
+question best.
+
+Drag the floating line by its left end to put it at the top, the bottom or a corner. A double-click there puts
+it back.
 
 **New page** is the same without a call. Closing the window leaves an icon near the clock. From
 there, call-notes offers to take notes when the app you chose begins to use your microphone. If you
@@ -108,7 +124,16 @@ New users without a `.env` keep files in `%LOCALAPPDATA%\call-notes`. The window
 `%APPDATA%\call-notes`. An API key goes to Windows Credential Manager, never into that file. If
 there is a `.env`, it gives the values that you did not change in the window.
 
-To open it without a terminal, make a shortcut to `.venv\Scripts\callnotes-app.exe` in this folder.
+### Open it with a double-click
+
+Run this once, in the project folder:
+
+```
+uv run callnotes shortcut
+```
+
+**call-notes** is then on your desktop and in the Start menu, and opens without a terminal. Keep the
+project folder, because the app runs from it. If you move the folder, run `uv sync` and then this again.
 
 ### Personal mode, for learning
 
@@ -240,6 +265,7 @@ Run them in the project folder. They are the same in PowerShell and Git Bash.
 | Command                              | What it does                                                            |
 | ------------------------------------ | ----------------------------------------------------------------------- |
 | `uv run callnotes app`               | Open the window. `uv run callnotes-app` does it without a terminal      |
+| `uv run callnotes shortcut`          | Add the app to the desktop and the Start menu                           |
 | `uv run callnotes record --live`     | Show lines and notes during the call                                    |
 | `uv run callnotes record`            | Record until you press Enter, then write the notes                      |
 | `uv run callnotes process`           | Redo the notes of the latest call. Add a folder name for another        |
@@ -389,6 +415,7 @@ Read the files in `src/callnotes` in this order. Each one only uses those above 
 | `improver.py`      | Runs the full pass of a finished call, one at a time                |
 | `window.py`, `ui/` | What the window can ask for, and the window's page                  |
 | `desktop.py`       | The window itself, its icon, the shortcut and the watch for calls   |
+| `shortcut.py`      | Puts the app on the desktop and in the Start menu                   |
 | `offer.py`         | The small window that offers to take notes when a call begins       |
 | `cli.py`           | The commands, and everything printed on screen                      |
 

@@ -27,6 +27,7 @@ from callnotes import (
     report,
     services,
     session,
+    shortcut,
     sources,
     storage,
     view,
@@ -204,6 +205,13 @@ def open_window(_args: argparse.Namespace, _settings: Settings) -> None:
     desktop.open_app()
 
 
+def add_shortcut(_args: argparse.Namespace, _settings: Settings) -> None:
+    """Add the app to the desktop and the Start menu."""
+    for file in shortcut.add_shortcuts():
+        print(f"Added {file}")
+    print("Double-click call-notes to open it. Run this again if you move the project folder.")
+
+
 def stop(_args: argparse.Namespace, settings: Settings) -> None:
     """Stop the speech container to free GPU and memory."""
     with storage.recording_lock(settings):
@@ -368,6 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
         return command
 
     add("app", open_window, "Open the window")
+    add("shortcut", add_shortcut, "Add the app to the desktop and the Start menu")
     command = add("record", record, "Record a call, then transcribe and summarize it")
     command.add_argument(
         "--mic", type=int, metavar="N", help="microphone number from 'devices'"

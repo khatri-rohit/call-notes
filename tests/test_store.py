@@ -261,3 +261,32 @@ def test_saved_page_does_not_say_its_mode(tmp_path: Path) -> None:
     path = tmp_path / "personal" / "pages" / "idea" / "page.json"
     assert "mode" not in json.loads(path.read_text(encoding="utf-8"))
     assert Store(settings).list() == []
+
+
+def test_redo_goes_forward_until_something_else_changes(tmp_path: Path) -> None:
+    """Every undone step comes back in order, and a new change ends that."""
+    store = Store(load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)}))
+    name = PageId("2026-01-05_101500-page")
+    store.save(Page(name, "one"))
+    for title in ("two", "three", "four"):
+        store.change(name, lambda page, title=title: replace(page, title=title))  # type: ignore[misc]
+    assert [store.undo(name).title for _ in range(3)] == ["three", "two", "one"]
+    assert not store.can_undo(name)
+    assert [store.redo(name).title for _ in range(2)] == ["two", "three"]
+    assert store.undo(name).title == "two"
+    assert store.redo(name).title == "three"
+    store.change(name, lambda page: replace(page, title="other"))
+    assert not store.can_redo(name)
+    with pytest.raises(CallNotesError, match="nothing to redo"):
+        store.redo(name)
+    assert store.undo(name).title == "three"
+
+
+def test_closest_pages_share_rare_words(tmp_path: Path) -> None:
+    """A word on every page says nothing about which one is meant."""
+    store = Store(load_settings(tmp_path, {"CALLNOTES_DATA_DIR": str(tmp_path)}))
+    for day, words in ((5, "launch pricing"), (6, "launch hiring"), (7, "launch party")):
+        note = Note(NoteId("i1"), Point(words))
+        store.save(Page(PageId(f"2026-01-0{day}_101500-page"), words, notes=(note,)))
+    found = store.closest("What about the pricing of the launch?", 2)
+    assert [page.title for page in found] == ["launch pricing", "launch party"]

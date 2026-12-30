@@ -3,7 +3,7 @@
 Everything the window displays comes from here, so its code only has to draw.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from typing import Literal
 
@@ -33,9 +33,14 @@ FEW_WORDS = 5  # fewer in a whole call mean that this side was not really record
 
 
 def page_view(
-    store: Store, info: PageInfo, *, is_live: bool = False, is_improving: bool = False
+    store: Store,
+    info: PageInfo,
+    *,
+    is_live: bool = False,
+    is_improving: bool = False,
+    order: Callable[[Sequence[str]], Sequence[str]] = list,
 ) -> AnyPage:
-    """Describe one page, of any kind, with its conversation."""
+    """Describe one page, of any kind, with its conversation. order() sorts its headings."""
     has_audio = has_sound(store.folder(info.id))
     if info.page is None:
         return OtherPage(
@@ -62,8 +67,9 @@ def page_view(
         is_improving=is_improving,
         has_audio=has_audio,
         can_undo=store.can_undo(page.id),
+        can_redo=store.can_redo(page.id),
         unheard="" if is_live else unheard(page, lines),
-        headings=report.headings(page.mode, page.them),
+        headings=order(report.headings(page.mode, page.them)),
         opening=report.opening(page),
         notes=[
             NoteView(

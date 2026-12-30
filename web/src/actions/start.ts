@@ -1,6 +1,7 @@
-import type { ListedTask, Mode, StartPage } from "../contract";
+import type { ListedTask, Mode, PageId, Place, StartPage } from "../contract";
 import { ask } from "../python";
 import { current, INITIAL, update, updateCall } from "../state";
+import { dropAll, go, putTab } from "./go";
 import { showPage } from "./page";
 
 export type Part = "app" | "speaker" | "microphone";
@@ -21,10 +22,10 @@ export async function loadTasks(withOlder = false) {
 }
 
 /** Show the start page: at once with what is known, or else when Python has answered. */
-export async function openStart() {
+export async function openStart(isBack = false, scroll = 0) {
   const loading = Promise.all([loadStart(), loadPages(), loadTasks()]);
   if (!current().start) await loading;
-  update({ view: { kind: "start" } });
+  go({ kind: "start" }, { isBack, scroll });
 }
 
 /** Record something else from now on. It is shown at once, and Python says what is used. */
@@ -54,6 +55,7 @@ export async function switchMode(mode: Mode) {
   const answer = await ask("switch_mode", mode);
   if (!answer) return;
   const { search, pages, hits, tasks } = INITIAL;
+  dropAll();
   update({ mode: answer.mode, search, pages, hits, tasks });
   await openStart();
 }
@@ -82,9 +84,24 @@ export async function tickTask(task: ListedTask) {
   await loadTasks();
 }
 
-export async function openPageById(id: string) {
+export async function openPageById(id: PageId, isBack = false) {
   const answer = await ask("open", id);
-  if (answer) showPage(answer.page);
+  if (!answer) return;
+  putTab(answer.page);
+  go({ kind: "page", id: answer.page.id }, { isBack });
+}
+
+/** What runs already, and where the line was left. */
+export async function loadNotch() {
+  const [work, notch] = await Promise.all([ask("work"), ask("notch_place")]);
+  update({ work: work?.work ?? [], place: notch?.place ?? "bottom" });
+}
+
+/** Let the line float somewhere else. It moves at once, and Python remembers it. */
+export async function moveNotch(place: Place) {
+  if (place === current().place) return;
+  update({ place });
+  await ask("move_notch", place);
 }
 
 export async function makePage() {

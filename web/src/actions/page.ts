@@ -1,19 +1,13 @@
 import { flushSync } from "react-dom";
-import type { Answers, Mode, NoteId, NotesPage } from "../contract";
+import type { Answers, Mode, NoteId, NotesPage, PageId } from "../contract";
 import { rememberNotes } from "../lib/motion";
 import { keepAtEnd, scrollToStart } from "../lib/scroll";
 import { ask } from "../python";
-import {
-  current,
-  openNotes,
-  openPage,
-  update,
-  updatePage,
-  type AnyPage,
-  type OpenPage,
-} from "../state";
-import { notify } from "../toast";
-import { openStart } from "./start";
+import { current, findTab, openNotes, openPage, updatePage, type AnyPage } from "../state";
+import { hideToast, notify } from "../toast";
+import { dropTab, go, lastStep, putTab } from "./go";
+import { shownNotes } from "./move";
+import { openPageById, openStart } from "./start";
 
 /** The questions that change a page and answer with the page as it is now. */
 type PageChange = Exclude<
@@ -21,40 +15,53 @@ type PageChange = Exclude<
   "open" | "new_page" | "call_state"
 >;
 
-const NOTHING_YET: Omit<OpenPage, "page"> = {
-  kind: "page",
-  isConversation: false,
-  explained: null,
-  reached: null,
-  fresh: new Set(),
-  adding: null,
-  selection: null,
-  changed: null,
-  line: { kind: "ready" },
-  draft: "",
-  progress: "",
-  pass: null,
-};
-
 export function showPage(page: AnyPage) {
-  update({ view: { ...NOTHING_YET, page } });
-  scrollToStart();
+  putTab(page);
+  go({ kind: "page", id: page.id });
 }
 
-/** Put a newer version of the same page in place of the one that is shown. */
+/** Show an open note as it was left, and then as it is now. */
+export async function showTab(id: PageId, isBack = false) {
+  const tab = findTab(id);
+  if (!tab) return;
+  go({ kind: "page", id }, { isBack, scroll: tab.scroll });
+  if (tab.page.state === "page" && tab.page.is_live) return; // events keep it up to date
+  const answer = await ask("open", id);
+  if (answer) refreshPage(answer.page);
+}
+
+/** Close a note. What runs on it goes on, and can still be seen in the line. */
+export async function closeTab(id: PageId) {
+  const { tabs } = current();
+  const at = tabs.findIndex(({ page }) => page.id === id);
+  const isShown = openPage()?.page.id === id;
+  const next = tabs[at + 1] ?? tabs[at - 1];
+  if (isShown && next) await showTab(next.page.id, true);
+  else if (isShown) await openStart(true);
+  dropTab(id);
+}
+
+/** Go back to where the user was before, at the same place. */
+export async function goBack() {
+  const step = lastStep();
+  if (step?.kind !== "page") return openStart(true, step?.scroll);
+  if (findTab(step.id)) return showTab(step.id, true);
+  await openPageById(step.id, true);
+}
+
+/** Put a newer version of a page in place of the one that is open. */
 export function refreshPage(page: AnyPage) {
-  updatePage((open) => (open.page.id === page.id ? { page } : {}));
+  updatePage(() => ({ page }), page.id);
 }
 
 const FRESH_MS = 3600;
 
 /** Show the notes of the running call, and mark the new ones for a moment. */
 export function showNewNotes(page: AnyPage, ids: NoteId[]) {
-  if (openPage()?.page.id !== page.id) return;
   const fresh = new Set(ids);
-  keepAtEnd(() => updatePage(() => ({ page, fresh })));
+  keepAtEnd(() => updatePage(() => ({ page, fresh }), page.id));
   setTimeout(
-    () => updatePage((open) => (open.fresh === fresh ? { fresh: new Set() } : {})),
+    () => updatePage((open) => (open.fresh === fresh ? { fresh: new Set() } : {}), page.id),
     FRESH_MS,
   );
 }
@@ -62,10 +69,15 @@ export function showNewNotes(page: AnyPage, ids: NoteId[]) {
 /** Change the open page. Returns whether that worked. */
 export async function changePage(change: PageChange, ...args: unknown[]) {
   const id = openPage()?.page.id;
+  return id ? changePageOf(id, change, ...args) : false;
+}
+
+async function changePageOf(id: PageId, change: PageChange, ...args: unknown[]) {
+  // Its Undo would take back this change, and not the one that the message is about.
+  if (current().toast.undo === id) hideToast();
   const answer = await ask(change, id, ...args);
   if (!answer) return false;
-  updatePage(({ page, selection, draft }) => {
-    if (page.id !== answer.page.id) return {};
+  updatePage(({ selection, draft }) => {
     const isThere =
       answer.page.state === "page" &&
       answer.page.blocks.some((block) => block.id === selection?.block);
@@ -75,8 +87,21 @@ export async function changePage(change: PageChange, ...args: unknown[]) {
       selection: selection && isThere ? { block: selection.block, node: null } : null,
       draft: selection?.node ? "" : draft,
     };
-  });
+  }, id);
   return true;
+}
+
+/** Say that something was removed, and offer it back. */
+export const sayRemoved = () => notify("Removed", 6000, openPage()?.page.id);
+
+export async function removeNote(id: NoteId) {
+  if (await changePage("remove_note", id)) sayRemoved();
+}
+
+/** Take back the change that the message is about, also when another note is shown. */
+export async function undoFromToast(id: PageId) {
+  hideToast();
+  await changePageOf(id, "undo");
 }
 
 /** Change between the notes and the conversation. Each note travels to its other place. */
@@ -106,8 +131,10 @@ export function explain(id: NoteId) {
 
 /** Go to the next or previous note, and stay at the ends. */
 export function reachNote(page: NotesPage, step: 1 | -1) {
-  const at = page.notes.findIndex((note) => note.id === openPage()?.reached);
-  const next = page.notes[Math.min(Math.max(at + step, 0), page.notes.length - 1)];
+  const notes = shownNotes(page);
+  if (!notes.length) return;
+  const at = notes.findIndex((note) => note.id === openPage()?.reached);
+  const next = notes[Math.min(Math.max(at + step, 0), notes.length - 1)];
   updatePage(() => ({ reached: next.id }));
   document
     .querySelector(`.it[data-n="${CSS.escape(next.id)}"]`)
@@ -128,9 +155,10 @@ export async function copyText(text: string) {
 }
 
 export async function deletePage() {
-  if (!(await ask("delete", openPage()?.page.id))) return;
+  const id = openPage()?.page.id;
+  if (!id || !(await ask("delete", id))) return;
   notify("Moved to the Windows recycle bin");
-  await openStart();
+  await leave(id);
 }
 
 const MODE_NAMES: Record<Mode, string> = { work: "Work", personal: "Personal" };
@@ -144,9 +172,16 @@ export function otherMode(mode: Mode) {
 /** Take the open page to the other mode. It is no longer here, so the list is shown. */
 export async function movePage() {
   const { mode, name } = otherMode(current().mode);
-  if (!(await ask("move_page", openPage()?.page.id, mode))) return;
+  const id = openPage()?.page.id;
+  if (!id || !(await ask("move_page", id, mode))) return;
   notify(`Moved to ${name}`);
-  await openStart();
+  await leave(id);
+}
+
+/** Show the list, because this page is no longer here. */
+async function leave(id: PageId) {
+  await openStart(true);
+  dropTab(id);
 }
 
 /** Make a copy of the open page in the other mode. This one stays open. */

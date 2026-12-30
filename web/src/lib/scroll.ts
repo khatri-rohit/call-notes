@@ -4,7 +4,7 @@ import { calm } from "./utils";
 
 const NEAR_END = 160; // pixels
 
-const mainElement = () => document.querySelector("main");
+export const mainElement = () => document.querySelector("main");
 
 export function scrollToStart(isLive = false) {
   const main = mainElement();
@@ -14,8 +14,9 @@ export function scrollToStart(isLive = false) {
 /** Draw a change of the conversation. Whoever reads its end keeps seeing the end. */
 export function keepAtEnd(change: () => void) {
   const main = mainElement();
+  const id = openPage()?.page.id;
   const wasAtEnd = main && main.scrollHeight - main.scrollTop - main.clientHeight < NEAR_END;
   flushSync(change);
-  if (wasAtEnd && openPage()?.isConversation)
+  if (wasAtEnd && openPage()?.page.id === id && openPage()?.isConversation)
     main.scrollTo({ top: main.scrollHeight, behavior: calm() ? "instant" : "smooth" });
 }

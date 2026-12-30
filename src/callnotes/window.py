@@ -6,15 +6,16 @@ Everything about recording runs on one thread, because Windows ties audio device
 import json
 import logging
 import queue
+import textwrap
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import Any, Concatenate, Literal, ParamSpec, TypeVar
 
 import comtypes
 import requests
@@ -44,6 +45,7 @@ from callnotes.config import (
 )
 from callnotes.contract import (
     AnyPage,
+    Asked,
     AskedEvent,
     AskFailedEvent,
     CallEvent,
@@ -51,17 +53,20 @@ from callnotes.contract import (
     Done,
     Event,
     HearingEvent,
+    ImprovedEvent,
     InCallState,
     LineEvent,
     ModeAnswer,
     ModelTest,
     NoCallState,
+    NotchPlace,
     NotesEvent,
     NotesPage,
     OpenTasks,
     PageAnswer,
     Pages,
     RunningCall,
+    RunningWork,
     SavedSettings,
     SearchResult,
     SettingsPage,
@@ -71,6 +76,8 @@ from callnotes.contract import (
     StatusEvent,
     SwitchedEvent,
     TroubleEvent,
+    Work,
+    WorkEvent,
     to_data,
 )
 from callnotes.improver import Improver
@@ -79,10 +86,14 @@ from callnotes.pipeline import Stage, SummarizingPart, Transcribed
 from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
 from callnotes.storage import NAME_FORMAT, call_info
 from callnotes.store import Kind, PageInfo, Store
-from callnotes.view import app_hint, hits_view, list_view, page_view, tasks_view
+from callnotes.view import app_hint, day_and_time, hits_view, list_view, page_view, tasks_view
 
 UI = Path(__file__).with_name("ui")
 MAX_EVENTS = 200  # a window that stops reading loses old events, not memory
+MAX_REQUESTS = 3  # at the same time. More wait, so that the provider does not refuse them
+MAX_PAGES = 12  # for one answer. Of more, too little of each would fit
+CLOSEST_PAGES = 8
+TITLE_LENGTH = 60
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -151,6 +162,18 @@ def _page_id(value: object) -> PageId:
     return PageId(_text(value))
 
 
+@dataclass(frozen=True, eq=False)  # each one is itself, also with the same words
+class _Request:
+    """A request that runs, with where it began: the user can go to the other mode meanwhile."""
+
+    kind: Literal["request", "question"]
+    heading: str
+    text: str
+    state: Idle
+    store: Store
+    mode: Mode
+
+
 class Api:
     """What the window can ask for. Every answer is plain data, with "error" if it failed."""
 
@@ -163,14 +186,39 @@ class Api:
         self._speech: Speech | None = None
         self._audio = ThreadPoolExecutor(1, initializer=_join_windows_audio)
         self._improver = Improver(settings, self._emit, self._try_describe, self.is_in_call)
-        self._ask_run = 0
-        self._asked_page: PageId | None = None  # whose request is running
+        self._requests: dict[PageId, _Request] = {}  # those that run, one for each page
+        self._turns = threading.Semaphore(MAX_REQUESTS)
         self._next_settings: Settings | None = None  # saved during a call, used after it
         self._saving = threading.Lock()  # each save reads the file and writes it again
 
     def _emit(self, event: Event) -> None:
-        """Send an event to the window."""
+        """Send an event to the window, and what runs now if that changed with it."""
         self._send(to_data(event))
+        if isinstance(event, CallEvent | ImprovedEvent):
+            self._emit_work()
+
+    def _emit_work(self) -> None:
+        """Tell the window what runs now."""
+        self._send(to_data(WorkEvent(self._running_work())))
+
+    @_safe
+    def work(self) -> Work:
+        """Say what runs now, in both modes."""
+        return Work(self._running_work())
+
+    @_safe
+    def notch_place(self) -> NotchPlace:
+        """Say where the line floats."""
+        return NotchPlace(choices.load_place(self._settings))
+
+    @_safe
+    def move_notch(self, place: object) -> NotchPlace:
+        """Let the line float somewhere else, also after a restart."""
+        try:
+            choices.save_place(self._settings, choices.Place(_text(place)))
+        except ValueError as e:
+            raise CallNotesError("The line cannot be there.") from e
+        return NotchPlace(choices.load_place(self._settings))
 
     # --- the mode
 
@@ -259,7 +307,7 @@ class Api:
             empty = Page(state.page, call=call_now, mode=self.mode)
             info = PageInfo(state.page, Kind.PAGE, empty)
         call = RunningCall(state.picked.app or "all sound", state.elapsed)
-        return InCallState(call, page_view(self._store, info, is_live=True))
+        return InCallState(call, self._view(info, is_live=True))
 
     @_safe
     def end_call(self) -> Done:
@@ -381,12 +429,63 @@ class Api:
         )
 
     @_safe
+    def move_note(
+        self, page: object, note: object, heading: object, before: object = None
+    ) -> PageAnswer:
+        """Move a note under a heading, before another note or at the end."""
+        name = _text(heading)
+        next_note = None if before is None else NoteId(_text(before))
+        return self._change(
+            _page_id(page),
+            lambda p: edit.move_note(
+                p,
+                NoteId(_text(note)),
+                next_note,
+                lambda content: report.fit_heading(content, name, p.mode, p.them),
+            ),
+        )
+
+    @_safe
+    def remove_note(self, page: object, note: object) -> PageAnswer:
+        """Take a note off the page."""
+        return self._change(_page_id(page), lambda p: edit.remove_note(p, NoteId(_text(note))))
+
+    @_safe
+    def move_block(self, page: object, block: object, before: object = None) -> PageAnswer:
+        """Move a block before another one, or to the end."""
+        next_block = None if before is None else BlockId(_text(before))
+        return self._change(
+            _page_id(page), lambda p: edit.move_block(p, BlockId(_text(block)), next_block)
+        )
+
+    @_safe
+    def move_section(self, page: object, heading: object, before: object = None) -> PageAnswer:
+        """Move a heading with its notes before another one, on every page of this mode."""
+        name = _page_id(page)
+        now = self._store.load(name)
+        choices.move_section(
+            self._settings,
+            report.headings(now.mode, now.them),
+            _text(heading),
+            None if before is None else _text(before),
+        )
+        return self._describe(name)
+
+    @_safe
     def undo(self, page: object) -> PageAnswer:
         """Go back one step."""
-        name = _page_id(page)
-        self._refuse_while_improving(name)
-        self._store.undo(name)
-        return self._written(name)
+        return self._step(_page_id(page), self._store.undo)
+
+    @_safe
+    def redo(self, page: object) -> PageAnswer:
+        """Go forward again."""
+        return self._step(_page_id(page), self._store.redo)
+
+    def _step(self, page: PageId, step: Callable[[PageId], Page]) -> PageAnswer:
+        """Go to another version of a page, unless its notes are being made."""
+        self._refuse_while_improving(page)
+        step(page)
+        return self._written(page)
 
     @_safe
     def delete(self, page: object) -> Done:
@@ -401,7 +500,7 @@ class Api:
         """Take a page to the other mode, where it is found from now on."""
         name, other = _page_id(page), self._other_store(_mode(mode))
         self._refuse_while_in_use(name)
-        if self._asked_page == name:  # its answer would find no page
+        if name in self._requests:  # its answer would find no page
             raise CallNotesError("Wait for the answer, or press Stop.")
         self._describe_files_again(other, self._store.move(name, other))
         return Done()
@@ -419,6 +518,7 @@ class Api:
         """Make the notes again from the full recording."""
         name = _page_id(page)
         self._improver.queue(name)
+        self._emit_work()
         return self._describe(name)
 
     @_safe
@@ -444,20 +544,61 @@ class Api:
         name = _page_id(page)
         words = _text(request)
         block = BlockId(_text(target)) if target is not None else None
-        self._idle()
-        self._ask_run += 1
-        mine = self._ask_run
-        self._asked_page = name
-        threading.Thread(
-            target=self._run_ask, args=(mine, name, words, block), daemon=True
-        ).start()
+        request = self._request("request", self._heading(self._store, name), words)
+
+        def work(is_wanted: Callable[[], bool]) -> BlockId | None:
+            """Change the page, and say which block is new or changed."""
+            before = {b.id for b in request.store.load(name).blocks}
+            changed = request.state.ask(name, words, block, is_wanted)
+            if changed is None:
+                return None
+            new = [b.id for b in changed.blocks if b.id not in before]
+            return block or (new[0] if new else None)
+
+        self._begin(name, request, work)
         return Done()
 
     @_safe
-    def stop_ask(self) -> Done:
-        """Ignore the request that is running. Its answer will not appear."""
-        self._ask_run += 1
-        self._asked_page = None
+    def ask_all(self, question: object, pages: object = None) -> Asked:
+        """Start a question about these pages, or about those that fit it best. The answer
+        is a new page, so none of them is changed."""
+        words = " ".join(_text(question).split())
+        if not words:
+            raise CallNotesError("Say or type what you want to know.")
+        if pages is not None and not isinstance(pages, list):
+            raise CallNotesError("The window asked for something in the wrong form.")
+        store = self._store
+        if pages:
+            if len(pages) > MAX_PAGES:
+                raise CallNotesError(f"Choose at most {MAX_PAGES} notes for one answer.")
+            about: Sequence[Page] = [store.load(_page_id(page)) for page in pages]
+        else:
+            about = store.closest(words, CLOSEST_PAGES)
+        if not about:
+            raise CallNotesError("There are no notes to look in yet.")
+        name = self._new_page_id()
+        request = self._request("question", _shorten(words), words)
+
+        def work(is_wanted: Callable[[], bool]) -> BlockId | None:
+            """Save the answer as a page."""
+            blocks = request.state.answer(about, words)
+            if is_wanted():
+                request.store.save(
+                    Page(name, request.heading, title_is_mine=True, blocks=blocks)
+                )
+            return None
+
+        self._begin(name, request, work)
+        return Asked(name)
+
+    @_safe
+    def stop_ask(self, page: object = None) -> Done:
+        """Ignore the request of a page, or every one. Its answer will not appear."""
+        if page is None:
+            self._requests.clear()
+        else:
+            self._requests.pop(_page_id(page), None)
+        self._emit_work()
         return Done()
 
     @_safe
@@ -582,6 +723,7 @@ class Api:
     def resume_passes(self) -> None:
         """Finish calls that never got the full recording, such as after a restart."""
         self._improver.resume()
+        self._emit_work()
 
     def mark_now(self) -> None:
         """Keep the last spoken line of the running call. Used by the shortcut."""
@@ -616,31 +758,91 @@ class Api:
         self._improver.close()
         self._audio.shutdown(wait=True)
 
-    def _run_ask(self, mine: int, name: PageId, words: str, block: BlockId | None) -> None:
-        """Carry out a request off the window's thread. A newer ask or Stop drops the answer."""
-        # The user can go to the other mode meanwhile. The answer still goes to this page.
-        store, mode = self._store, self.mode
+    def _request(
+        self, kind: Literal["request", "question"], heading: str, text: str
+    ) -> _Request:
+        """Describe a request that begins now, or fail during a call."""
+        return _Request(kind, heading, text, self._idle(), self._store, self.mode)
+
+    def _begin(
+        self,
+        name: PageId,
+        request: _Request,
+        work: Callable[[Callable[[], bool]], BlockId | None],
+    ) -> None:
+        """Carry out a request off the window's thread. A newer one for the same page takes
+        the place of one that still runs."""
+        self._requests[name] = request
+        self._emit_work()
+        threading.Thread(
+            target=self._carry_out, args=(name, request, work), daemon=True
+        ).start()
+
+    def _carry_out(
+        self,
+        name: PageId,
+        request: _Request,
+        work: Callable[[Callable[[], bool]], BlockId | None],
+    ) -> None:
+        """Do the work when it is its turn, and tell the window. After Stop, or a newer
+        request for the same page, the answer is dropped."""
+
+        def is_wanted() -> bool:
+            """Whether nobody stopped it."""
+            return self._requests.get(name) is request
+
+        def fail(problem: str) -> None:
+            """Say what went wrong, if somebody still waits for it."""
+            if is_wanted():
+                self._requests.pop(name, None)  # Stop can come in between
+                is_question = request.kind == "question"
+                self._emit(AskFailedEvent(name, is_question, request.heading, problem))
+                self._emit_work()
+
         try:
-            state = self._idle()
-            before = {b.id for b in store.load(name).blocks}
-            changed = state.ask(name, words, block, lambda: mine == self._ask_run)
-            if changed is None:
+            with self._turns:
+                if not is_wanted():
+                    return
+                changed = work(is_wanted)
+            if not is_wanted():
                 return
-            new = [b.id for b in changed.blocks if b.id not in before]
-            self._write_files(store, name)
-            if mode is self.mode:
+            self._write_files(request.store, name)
+            self._requests.pop(name, None)
+            if request.mode is self.mode:  # else it is there when the user comes back
                 page = self._describe(name).page
-                self._emit(AskedEvent(block or (new[0] if new else None), page))
+                self._emit(AskedEvent(name, request.kind == "question", changed, page))
+            self._emit_work()
         except CallNotesError as e:
-            if mine == self._ask_run:
-                self._emit(AskFailedEvent(str(e)))
+            fail(str(e))
+        except requests.RequestException:
+            fail("The model is not answering. Is it running?")
         except Exception as e:
             log.unexpected(logging.getLogger("callnotes"), "ask", e)
-            if mine == self._ask_run:
-                self._emit(AskFailedEvent("That did not work. Try again."))
-        finally:
-            if mine == self._ask_run:
-                self._asked_page = None
+            fail("That did not work. Try again.")
+
+    def _heading(self, store: Store, page: PageId) -> str:
+        """Name a page, also one that cannot be read."""
+        with suppress(CallNotesError):
+            info = store.info(page)
+            if info.page:
+                return report.heading(info.page)
+        return day_and_time(page)
+
+    def _running_work(self) -> list[RunningWork]:
+        """Describe the call, the requests and the full passes that run now."""
+        found = []
+        state = self._state
+        if isinstance(state, InCall):
+            app = state.picked.app or "All sound"
+            found.append(RunningWork(state.page, "call", app, "Recording", self.mode))
+        for name, request in [*self._requests.items()]:
+            found.append(
+                RunningWork(name, request.kind, request.heading, request.text, request.mode)
+            )
+        for name, mode in self._improver.running().items():
+            heading = self._heading(Store(replace(self._settings, mode=mode)), name)
+            found.append(RunningWork(name, "improving", heading, "Making the notes", mode))
+        return found
 
     def _idle(self) -> Idle:
         """Return the idle state, or fail during a call."""
@@ -778,7 +980,20 @@ class Api:
     def _live_page(self, page: Page) -> PageAnswer:
         """Describe the page of the running call."""
         info = PageInfo(page.id, Kind.PAGE, page)
-        return PageAnswer(page_view(self._store, info, is_live=True))
+        return PageAnswer(self._view(info, is_live=True))
+
+    def _view(
+        self, info: PageInfo, *, is_live: bool = False, is_improving: bool = False
+    ) -> AnyPage:
+        """Describe a page with its headings in the user's order."""
+
+        def order(names: Sequence[str]) -> Sequence[str]:
+            """Sort the headings of this mode."""
+            return choices.order_sections(self._settings, names)
+
+        return page_view(
+            self._store, info, is_live=is_live, is_improving=is_improving, order=order
+        )
 
     def _try_describe(self, page: PageId) -> AnyPage | None:
         """Describe a page that may have been deleted meanwhile."""
@@ -815,7 +1030,7 @@ class Api:
     def _describe(self, page: PageId) -> PageAnswer:
         """Describe a page and whether its notes are being improved."""
         info, is_improving = self._store.info(page), self._improver.is_running(page)
-        return PageAnswer(page_view(self._store, info, is_improving=is_improving))
+        return PageAnswer(self._view(info, is_improving=is_improving))
 
     def _change(self, page: PageId, change: Callable[[Page], Page]) -> PageAnswer:
         """Change a page, also during its call, and describe it."""
@@ -835,6 +1050,11 @@ class Api:
         saved = store.load(page)
         if saved.call and not self._improver.is_running(page):
             pipeline.write_files(store.folder(page), saved, store.load_lines(page))
+
+
+def _shorten(words: str) -> str:
+    """Make a title of a question."""
+    return textwrap.shorten(words, TITLE_LENGTH, placeholder=" …")
 
 
 def _speech_ready(settings: Settings) -> bool:

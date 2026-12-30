@@ -5,6 +5,7 @@ from it and never read back, except for calls from before page.json.
 """
 
 import json
+import re
 import shutil
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -96,6 +97,24 @@ class Store:
         for info in self.list(search):
             found.extend(_hits(self.folder(info.id), info, words))
         return found
+
+    def closest(self, request: str, limit: int) -> Sequence[Page]:
+        """The pages that a question is most likely about, newest first among equals. A word
+        that few pages contain says more than one that is everywhere."""
+        words = set(re.findall(r"\w{3,}", request.casefold()))
+        found = [
+            (info.page, _searchable(self.folder(info.id), info))
+            for info in self.list()
+            if info.page and (info.page.notes or info.page.blocks)
+        ]
+        spread = {word: sum(word in text for _, text in found) for word in words}
+
+        def fit(text: str) -> float:
+            """How well a page fits the words of the request."""
+            return sum(1 / spread[word] for word in words if word in text)
+
+        ranked = sorted(found, key=lambda item: fit(item[1]), reverse=True)
+        return [page for page, _ in ranked[:limit]]
 
     def open_tasks(self) -> Sequence[OpenTask]:
         """Tasks that are not done, newest page first."""
@@ -194,6 +213,8 @@ class Store:
         page = replace(page, revision=saved + 1, mode=self._mode)
         _write_json(folder.page_data, page_to_data(page))
         folder.note.unlink(missing_ok=True)  # it is in history now
+        for path in _versions(folder.undone):  # after another change there is no way forward
+            path.unlink()
         return page
 
     def change(
@@ -208,21 +229,39 @@ class Store:
 
     def can_undo(self, page: PageId) -> bool:
         """Whether there is an earlier version."""
-        return bool(_history(self.folder(page)))
+        return bool(_versions(self.folder(page).history))
+
+    def can_redo(self, page: PageId) -> bool:
+        """Whether a version was undone, and nothing else was changed since."""
+        return bool(_versions(self.folder(page).undone))
 
     def undo(self, page: PageId) -> Page:
-        """Go back to the version before. The revision still counts up, so that nobody who
-        has the undone version open can save it."""
+        """Go back to the version before."""
+        folder = self.folder(page)
+        return self._step(page, folder.history, folder.undone, "There is nothing to undo.")
+
+    def redo(self, page: PageId) -> Page:
+        """Go forward again to the version that was undone last."""
+        folder = self.folder(page)
+        return self._step(page, folder.undone, folder.history, "There is nothing to redo.")
+
+    def _step(self, page: PageId, source: Path, target: Path, nothing: str) -> Page:
+        """Take the newest version from one folder, and leave the present one in the other.
+        The revision still counts up, so that nobody who has the version before open can
+        save it, and so that the newest file of a folder is always the next step."""
         with _PAGE_LOCK:
             folder = self.folder(page)
             now = self.load(page)
-            earlier = _history(folder)
-            if not earlier:
-                raise CallNotesError("There is nothing to undo.")
-            restored = replace(self._read_page(folder, earlier[-1]), revision=now.revision + 1)
+            versions = _versions(source)
+            if not versions:
+                raise CallNotesError(nothing)
+            restored = replace(self._read_page(folder, versions[-1]), revision=now.revision + 1)
+            target.mkdir(exist_ok=True)
+            # Kept first, so a crash in between loses no version.
+            _write_json(target / f"{now.revision:04}.json", page_to_data(now))
             _write_json(folder.page_data, page_to_data(restored))
             folder.note.unlink(missing_ok=True)
-            earlier[-1].unlink()
+            versions[-1].unlink()
             return restored
 
     def delete(self, page: PageId) -> None:
@@ -412,9 +451,9 @@ def _current(folder: Call) -> Path | None:
     return next((path for path in (folder.page_data, folder.note) if path.exists()), None)
 
 
-def _history(folder: Call) -> list[Path]:
-    """List the earlier versions, oldest first."""
-    return sorted(folder.history.glob("*.json"))
+def _versions(folder: Path) -> list[Path]:
+    """List the versions of a page in a folder, oldest first."""
+    return sorted(folder.glob("*.json"))
 
 
 def _read(path: Path, convert: Callable[[Any], T]) -> T:

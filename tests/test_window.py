@@ -54,6 +54,14 @@ QUOTE = Quote(1.0, ME, "send the pricing text by Tuesday")
 SEND = Note(NoteId("i1"), Task("Send text", ME, "Tuesday"), (QUOTE,))
 
 
+def _wait_until(is_done: Callable[[], bool]) -> None:
+    """Give another thread up to two seconds."""
+    deadline = time.monotonic() + 2
+    while not is_done() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert is_done()
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     """Settings with a temporary data folder that holds one finished call."""
@@ -637,8 +645,9 @@ def test_answer_reaches_its_page_after_switching(
         return TextBlock(BlockId("b1"), "answer")
 
     monkeypatch.setattr(session, "ask", slow)
-    api._run_ask(0, NAME, "x", None)
-    assert events == []
+    assert api.ask(NAME, "x") == {}
+    _wait_until(lambda: not api._requests)
+    assert not any(event["type"] == "asked" for event in events)
     assert len(Store(settings).load(NAME).blocks) == 1
 
 
@@ -741,7 +750,7 @@ def test_page_in_use_stays_where_it_is(api: Api, monkeypatch: pytest.MonkeyPatch
     """Something is still writing to it, and would not find it any more."""
     assert "error" in api.move_page(NAME, "work")
     assert "error" in api.move_page("missing", "personal")
-    monkeypatch.setattr(api, "_asked_page", NAME)
+    monkeypatch.setitem(api._requests, NAME, object.__new__(window._Request))
     assert "Wait for the answer" in api.move_page(NAME, "personal")["error"]
     monkeypatch.setattr(api._improver, "is_running", lambda _page: True)
     for answer in (api.move_page(NAME, "personal"), api.copy_page(NAME, "personal")):
@@ -768,3 +777,126 @@ def test_copy_that_fails_leaves_nothing_behind(
     assert not files_of(settings.data_dir / "personal")
     assert not list((settings.data_dir / "personal").iterdir())
     assert Store(settings).has_page(NAME)
+
+
+def test_several_pages_are_asked_at_the_same_time(
+    api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each answer goes to its own page, and stopping one leaves the other."""
+    from callnotes import session
+
+    other, stopped = PageId("2026-01-06_090000-page"), PageId("2026-01-07_090000-page")
+    for name in (other, stopped):
+        api._store.save(Page(name, name))
+    together, release = threading.Barrier(4), threading.Event()
+
+    def slow(_: Settings, page: Page, *_rest: Any) -> TextBlock:
+        """Answer only once all three are asked."""
+        together.wait(2)
+        release.wait(2)
+        return TextBlock(BlockId("b1"), f"about {page.id}")
+
+    monkeypatch.setattr(session, "ask", slow)
+    for name in (NAME, other, stopped):
+        assert api.ask(name, "summarize") == {}
+    together.wait(2)
+    assert {item["id"] for item in api.work()["work"]} == {NAME, other, stopped}
+    assert api.stop_ask(stopped) == {}
+    release.set()
+    _wait_until(lambda: not api._requests)
+    _wait_until(lambda: sum(event["type"] == "asked" for event in events) == 2)
+    for name in (NAME, other):
+        block = api._store.load(name).blocks[0]
+        assert isinstance(block, TextBlock) and block.text == f"about {name}"
+    assert api._store.load(stopped).blocks == ()
+    assert events[-1] == {"type": "work", "work": []}
+
+
+def test_question_about_several_pages_makes_a_page_with_proof(
+    api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only words that are really there count as a source, and no page is changed."""
+    from callnotes import llm
+
+    reply = {
+        "text": "You send the text by Tuesday.",
+        "sources": [
+            {"number": 1, "quote": "Send the pricing text by Tuesday"},
+            {"number": 1, "quote": "the price is a million"},
+            {"number": 9, "quote": "pricing"},
+        ],
+    }
+    monkeypatch.setattr(llm, "ask", lambda *_a, **_k: json.dumps(reply))
+    before = api._store.load(NAME)
+    name = api.ask_all("What about the pricing?")["id"]
+    _wait_until(lambda: any(event["type"] == "asked" for event in events))
+    asked = next(event for event in events if event["type"] == "asked")
+    assert asked["id"] == name and asked["is_question"]
+    text, table = asked["page"]["blocks"]
+    assert text["text"] == "You send the text by Tuesday."
+    assert [row[1:] for row in table["rows"]] == [["Send the pricing text by Tuesday", NAME]]
+    assert asked["page"]["title"] == "What about the pricing?"
+    assert api._store.load(NAME) == before
+
+
+def test_answer_without_proof_says_so(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The user must see that it could be invented."""
+    from callnotes import ask, llm
+
+    reply = {"text": "Yes.", "sources": [{"number": 1, "quote": "invented words"}]}
+    monkeypatch.setattr(llm, "ask", lambda *_a, **_k: json.dumps(reply))
+    page = api._store.load(NAME)
+    (block,) = ask.answer(api._settings, [(page, LINES)], "Is it?")
+    assert isinstance(block, TextBlock) and ask.UNPROVEN in block.text
+
+
+def test_failed_question_leaves_no_page(
+    api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The words come back to the line, so an empty page would only be in the way."""
+    from callnotes import llm
+
+    monkeypatch.setattr(llm, "ask", lambda *_a, **_k: "no JSON")
+    count = len(api._store.list())
+    assert "id" in api.ask_all("What now?", [NAME])
+    _wait_until(lambda: any(event["type"] == "ask_failed" for event in events))
+    assert len(api._store.list()) == count
+    assert "error" in api.ask_all(" ")
+    assert "error" in api.ask_all("What?", ["missing"])
+
+
+def test_note_moves_to_another_heading_and_back(api: Api) -> None:
+    """A moved task becomes a decision, undo gives its deadline back, and redo moves again."""
+    page = api.move_note(NAME, "i1", "Decided")["page"]
+    note = next(note for note in page["notes"] if note["id"] == "i1")
+    assert (note["group"], note["content"]["kind"]) == ("Decided", "decision")
+    assert api._store.load(NAME).notes[-1].is_mine
+    page = api.undo(NAME)["page"]
+    note = next(note for note in page["notes"] if note["id"] == "i1")
+    assert note["content"]["deadline"] == "Tuesday"
+    assert page["can_redo"]
+    page = api.redo(NAME)["page"]
+    assert not page["can_redo"] and page["can_undo"]
+    assert "error" in api.move_note(NAME, "i1", "No such heading")
+    assert "error" in api.move_note(NAME, "i99", "Decided")
+
+
+def test_sections_keep_their_order_in_one_mode(api: Api, settings: Settings) -> None:
+    """The order counts for every page, also with another name, and not for Personal."""
+    page = api.move_section(NAME, "Decided", "For me")["page"]
+    assert page["headings"][:2] == ["Decided", "For me"]
+    api.rename_other(NAME, "Asha")
+    page = api.move_section(NAME, "For Asha", None)["page"]
+    assert page["headings"][0] == "Decided" and page["headings"][-1] == "For Asha"
+    personal = replace(settings, mode=Mode.PERSONAL)
+    assert choices.order_sections(personal, ["a", "b"]) == ["a", "b"]
+    (settings.data_dir / choices.SECTIONS_FILE).write_text("[0, 0, 7]", encoding="utf-8")
+    assert api.open(NAME)["page"]["headings"][0] == "For me"
+
+
+def test_line_stays_where_it_was_put(api: Api, settings: Settings) -> None:
+    """At first it is at the bottom, and a wrong place changes nothing."""
+    assert api.notch_place() == {"place": "bottom"}
+    assert api.move_notch("top-right") == {"place": "top-right"}
+    assert "error" in api.move_notch("somewhere")
+    assert choices.load_place(settings) is choices.Place.TOP_RIGHT

@@ -6,22 +6,23 @@ import {
   listen,
   pressSpeak,
   removeChosen,
+  scopeNow,
   sendLine,
+  setDraft,
   stopLine,
 } from "../actions/line";
-import type { NotesPage } from "../contract";
-import { updatePage, type OpenPage } from "../state";
+import { openNotes, openPage, useAppState, type Composer } from "../state";
 
 const HOW_TO_END = {
   hold: "Let go when you are done",
   click: "Press again when you are done",
 };
 
-/** The line at the bottom of a page, which takes requests. */
-export function RequestLine({ open, page }: { open: OpenPage; page: NotesPage }) {
-  const { line, draft } = open;
+/** The line that takes requests, for one note or for several. */
+export function RequestLine({ now }: { now: Composer }) {
+  const { line, draft } = now;
   return (
-    <div className="wrap">
+    <>
       {line.kind === "ready" || line.kind === "listening" ? (
         <Speak isListening={line.kind === "listening"} />
       ) : (
@@ -35,8 +36,8 @@ export function RequestLine({ open, page }: { open: OpenPage; page: NotesPage })
           {draft ? `${draft} …` : HOW_TO_END[line.end]}
         </div>
       )}
-      {line.kind === "ready" && <Request open={open} page={page} />}
-    </div>
+      {line.kind === "ready" && <Request draft={draft} />}
+    </>
   );
 }
 
@@ -65,17 +66,29 @@ const Waiting = ({ doing, text }: { doing: string; text: string }) => (
   </>
 );
 
-function Request({ open, page }: { open: OpenPage; page: NotesPage }) {
-  const block = chosenBlock(open);
+function Request({ draft }: { draft: string }) {
+  const { many } = useAppState();
+  const scope = scopeNow();
+  const open = scope === "note" ? openPage() : null;
+  const block = open && chosenBlock(open);
+  const count = many.chosen.length;
+  const hint = {
+    note: noteHint(block && (block.title || "this text")),
+    several:
+      many.way === "each"
+        ? `Ask ${count} ${count === 1 ? "note" : "notes"} at once`
+        : `Ask a question about ${count} ${count === 1 ? "note" : "notes"}`,
+    all: "Ask all your notes a question",
+  }[scope];
   return (
     <>
       <input
         id="say"
         autoComplete="off"
         aria-label="Ask for something, or write"
-        placeholder={hint(block && (block.title || "this text"), page)}
-        value={open.draft}
-        onChange={({ currentTarget }) => updatePage(() => ({ draft: currentTarget.value }))}
+        placeholder={hint}
+        value={draft}
+        onChange={({ currentTarget }) => setDraft(currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter") void sendLine();
           if (event.key === "Escape") {
@@ -84,16 +97,20 @@ function Request({ open, page }: { open: OpenPage; page: NotesPage }) {
           }
         }}
       />
-      <button onClick={() => void sendLine()}>Enter</button>
-      <span className="state">
-        {page.is_improving && (open.progress || "Improving from the full recording")}
-      </span>
+      {open?.page.is_improving && (
+        <span className="state">{open.progress || "Improving from the full recording"}</span>
+      )}
+      <button id="send" onClick={() => void sendLine()}>
+        Enter
+      </button>
       {block && <button onClick={() => void removeChosen()}>Remove</button>}
     </>
   );
 }
 
-function hint(chosen: string | null, page: NotesPage) {
+function noteHint(chosen: string | null) {
+  const page = openNotes();
+  if (!page) return "";
   if (chosen) return `Change ${chosen.toLowerCase()}`;
   if (page.mode === "personal") return "Ask for an explanation, a study plan, a diagram";
   return page.is_call

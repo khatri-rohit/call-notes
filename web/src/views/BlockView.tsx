@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { copyText, changePage } from "../actions/page";
+import { moveBlock, stepBlock } from "../actions/move";
+import { copyText, changePage, sayRemoved } from "../actions/page";
+import { openPageById } from "../actions/start";
 import { Editable } from "../components/Editable";
-import type { ChartBlock, TableBlock, TextBlock } from "../contract";
+import { Handle } from "../components/Handle";
+import type { ChartBlock, NotesPage, TableBlock, TextBlock } from "../contract";
+import { startDrag } from "../lib/drag";
 import { amount, calm } from "../lib/utils";
 import type { Block, OpenPage, Selection } from "../state";
 import { Curve, Diagram } from "./Drawing";
@@ -12,10 +16,12 @@ const ARRIVAL_MS = 1700;
 const place = (index: number): CSSProperties & { "--i": number } => ({ "--i": index });
 
 export function BlockView({
+  page,
   block,
   chosen,
   changed,
 }: {
+  page: NotesPage;
   block: Block;
   chosen: Selection | null;
   changed: OpenPage["changed"];
@@ -46,6 +52,24 @@ export function BlockView({
           event.currentTarget.click();
       }}
     >
+      {!page.is_live && (
+        <Handle
+          label={block.title || "this text"}
+          onStep={(step) => void stepBlock(page, block.id, step)}
+          onDrag={(event) =>
+            startDrag(event, {
+              source: box.current,
+              items: ".blk",
+              label: block.title || "Text",
+              onDrop: ({ element, side }) => {
+                const at = page.blocks.findIndex(({ id }) => id === element.dataset.b);
+                const before = page.blocks[side === "after" ? at + 1 : at];
+                void moveBlock(page, block.id, before?.id ?? null);
+              },
+            })
+          }
+        />
+      )}
       {block.title && <h3>{block.title}</h3>}
       <Inside block={block} old={changed?.old ?? null} chosenNode={chosen?.node ?? null} />
     </div>
@@ -90,7 +114,7 @@ const Text = ({ block, isChanged }: { block: TextBlock; isChanged: boolean }) =>
       onSave={async (typed, isTyped) => {
         if (!isTyped) return;
         if (typed) await changePage("write_text", block.id, typed);
-        else await changePage("remove_block", block.id);
+        else if (await changePage("remove_block", block.id)) sayRemoved();
       }}
     />
     {block.is_message && (
@@ -100,6 +124,9 @@ const Text = ({ block, isChanged }: { block: TextBlock; isChanged: boolean }) =>
     )}
   </>
 );
+
+/** An answer from several notes names each one this way, so that it can be opened. */
+const PAGE_NAME = /^\d{4}-\d\d-\d\d_\d{6}(-[\w-]+)?$/;
 
 /** A table, in which the cells that differ from the old one are marked. */
 function Table({ block, old }: { block: TableBlock; old: TableBlock | null }) {
@@ -122,7 +149,13 @@ function Table({ block, old }: { block: TableBlock; old: TableBlock | null }) {
             <tr key={row} style={place(row + 1)}>
               {cells.map((cell, column) => (
                 <td key={column} className={markOf(cell, old?.rows[row]?.[column])}>
-                  {cell}
+                  {PAGE_NAME.test(cell) ? (
+                    <button className="quiet" onClick={() => void openPageById(cell)}>
+                      Open
+                    </button>
+                  ) : (
+                    cell
+                  )}
                 </td>
               ))}
             </tr>
