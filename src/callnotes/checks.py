@@ -4,7 +4,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 
-from callnotes.ask import change_block, create_block
+from callnotes.ask import UNPROVEN, answer, change_block, create_block
 from callnotes.config import Settings
 from callnotes.models import (
     Block,
@@ -47,6 +47,7 @@ PLANS = "make a table comparing two plans, free is zero dollars and pro is twelv
 EXPLAIN = "Explain recursion to me simply, and what the call stack has to do with it"
 STUDY_PLAN = "Make a study plan to learn SQL basics in one week"
 FOLLOW_UP = "Write the follow-up message"
+LUNCH = "Lunch is on Thursday at the Italian place"
 
 # How many lines the model gets at a time.
 STEPS = {
@@ -87,6 +88,7 @@ def _check_once(settings: Settings) -> dict[str, dict[str, bool]]:
         "A long explanation": judge_explained(settings, _take_notes(settings, 2, EXPLAINED)),
         "Notes that say the opposite": judge_second_look(settings),
         "Requests": check_requests(settings),
+        "A question about several notes": check_answers(settings),
         "A lesson, 3 lines at a time": judge_lesson(_take_notes(learning, 3, LESSON)),
         "A whole lesson at once": judge_lesson(_take_notes(learning, len(LESSON), LESSON)),
         "Requests while learning": check_learning_requests(learning),
@@ -238,6 +240,25 @@ def check_requests(settings: Settings) -> dict[str, bool]:
         ),
         "A message is a text with what was agreed": (
             isinstance(message, TextBlock) and message.is_message and "27" in message.text
+        ),
+    }
+
+
+def check_answers(settings: Settings) -> dict[str, bool]:
+    """Ask about two pages of which one holds the answer, and about something on neither."""
+    launch = Page(PageId("launch"), "Website launch", call=CallInfo("", None, 0))
+    lunch = Page(PageId("lunch"), "Team lunch", notes=(Note(NoteId("i1"), Point(LUNCH)),))
+    pages = [(lunch, ()), (launch, LINES)]
+    found = answer(settings, pages, "When do we launch the website?")
+    unknown = answer(settings, pages, "What is the phone number of the printer?")
+    sources = found[-1].rows if isinstance(found[-1], TableBlock) else ()
+    text, nothing = found[0], unknown[0]
+    return {
+        "The answer has the date": isinstance(text, TextBlock) and "27" in text.text,
+        "It is proven by the right note": bool(sources)
+        and {row[2] for row in sources} == {"launch"},
+        "What no note says is not invented": (
+            isinstance(nothing, TextBlock) and UNPROVEN in nothing.text
         ),
     }
 

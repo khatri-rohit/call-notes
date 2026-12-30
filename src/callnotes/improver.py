@@ -37,13 +37,18 @@ class Improver:
         self._is_in_call = is_in_call or (lambda: False)
         self._log = logger or logging.getLogger("callnotes")
         self._lock = threading.Lock()
-        self._running: set[PageId] = set()
+        self._running: dict[PageId, Mode] = {}
         self._passes = ThreadPoolExecutor(1)
 
     def is_running(self, page: PageId) -> bool:
         """Whether the notes of this page are being made now."""
         with self._lock:
             return page in self._running
+
+    def running(self) -> dict[PageId, Mode]:
+        """The pages whose notes are being made or wait for that, and the mode of each."""
+        with self._lock:
+            return dict(self._running)
 
     def queue(self, page: PageId, app: str = "") -> None:
         """Start the full pass of a page, unless it is running already."""
@@ -58,12 +63,12 @@ class Improver:
         with self._lock:
             if page in self._running:
                 return
-            self._running.add(page)
+            self._running[page] = settings.mode
         try:
             self._passes.submit(self.run, page, app, settings)
         except RuntimeError:  # the improver was closed
             with self._lock:
-                self._running.discard(page)
+                self._running.pop(page, None)
             raise
 
     def run(self, page: PageId, app: str, settings: Settings) -> None:
@@ -98,7 +103,7 @@ class Improver:
             problem = "The notes could not be improved. Your recording is safe."
         finally:
             with self._lock:
-                self._running.discard(page)
+                self._running.pop(page, None)
         self._emit(ImprovedEvent(page, problem, summary, changed, self._describe(page)))
 
     def use(self, settings: Settings) -> None:

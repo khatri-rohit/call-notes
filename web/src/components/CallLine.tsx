@@ -10,26 +10,23 @@ export function CallLine({ call, them }: { call: Call; them: string }) {
   const { mode } = useAppState();
   return (
     <>
-      {call.isPanelOpen && <Panel trouble={call.trouble} />}
-      <div className="wrap">
-        <button
-          id="using"
-          aria-expanded={call.isPanelOpen}
-          aria-label={`Recording ${call.app}. Change`}
-          onClick={() => updateCall({ isPanelOpen: !call.isPanelOpen })}
-        >
-          <Clock />
-          <u>{call.app}</u>
-        </button>
-        <Caption {...captionOf(call, them)} />
-        {call.typed !== null && <TypedNote first={call.typed} />}
-        <button id="mark" className={call.isMarked ? "on" : ""} onClick={() => void markLine()}>
-          Mark
-        </button>
-        <button id="end" disabled={call.isEnding} onClick={() => void endCall()}>
-          {mode === "personal" ? "End lesson" : "End call"}
-        </button>
-      </div>
+      <button
+        id="using"
+        aria-expanded={call.isPanelOpen}
+        aria-label={`Recording ${call.app}. Change`}
+        onClick={() => updateCall({ isPanelOpen: !call.isPanelOpen })}
+      >
+        <Clock />
+        <u>{call.app}</u>
+      </button>
+      <Caption {...captionOf(call, them)} />
+      {call.typed !== null && <TypedNote first={call.typed} />}
+      <button id="mark" className={call.isMarked ? "on" : ""} onClick={() => void markLine()}>
+        Mark
+      </button>
+      <button id="end" disabled={call.isEnding} onClick={() => void endCall()}>
+        {mode === "personal" ? "End lesson" : "End call"}
+      </button>
     </>
   );
 }
@@ -92,7 +89,7 @@ function TypedNote({ first }: { first: string }) {
 }
 
 /** Change what is recorded without leaving the call. A click beside it closes it. */
-function Panel({ trouble }: { trouble: string }) {
+export function CallPanel({ trouble }: { trouble: string }) {
   const { start } = useAppState();
   useEffect(() => {
     const onClick = ({ target }: MouseEvent) => {
@@ -103,13 +100,11 @@ function Panel({ trouble }: { trouble: string }) {
     return () => document.removeEventListener("click", onClick);
   }, []);
   return (
-    <div id="now">
-      <div className="wrap">
-        {start && <StartSentence prefix="Recording" start={start} />}
-        <p className="soft">
-          {trouble || "Changes apply at once, and the call keeps recording."}
-        </p>
-      </div>
+    <div id="now" className="panel">
+      {start && <StartSentence prefix="Recording" start={start} />}
+      <p className="soft">
+        {trouble || "Changes apply at once, and the call keeps recording."}
+      </p>
     </div>
   );
 }

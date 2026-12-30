@@ -20,6 +20,7 @@ from callnotes.config import load_settings
 from callnotes.contract import ProblemEvent, to_data
 from callnotes.models import CallNotesError
 from callnotes.offer import Offer
+from callnotes.shortcut import ICON
 from callnotes.storage import LOGS
 from callnotes.window import UI, Api, Events
 
@@ -83,7 +84,7 @@ class Desktop:
         """Show the window, and return when the user quits. The notes of the last call are
         finished after that, which can take a while: the window is gone by then, so a
         second start must not look like nothing happened."""
-        webview.start(self._on_started, gui="edgechromium")
+        webview.start(self._on_started, gui="edgechromium", icon=str(ICON))
         self._is_quitting.set()
         if self._shortcut_thread:
             ctypes.windll.user32.PostThreadMessageW(self._shortcut_thread, _QUIT_MESSAGE, 0, 0)
@@ -167,24 +168,18 @@ class Desktop:
 
         clr.AddReference("System.Windows.Forms")
         clr.AddReference("System.Drawing")
-        from System.Drawing import Bitmap, Brushes, Graphics, Icon  # type: ignore[import-not-found]
+        from System.Drawing import Icon  # type: ignore[import-not-found]
         from System.Windows.Forms import (
             ContextMenuStrip,
             MouseButtons,
             NotifyIcon,
         )
 
-        picture = Bitmap(32, 32)
-        graphics = Graphics.FromImage(picture)
-        graphics.FillRectangle(Brushes.White, 2, 2, 28, 28)
-        graphics.FillRectangle(Brushes.Gold, 6, 12, 20, 8)
-        graphics.Dispose()
-
         menu = ContextMenuStrip()
         menu.Items.Add("Open").Click += lambda *_: self._later(self.show)
         menu.Items.Add("Quit").Click += lambda *_: self._later(self.quit)
         icon = NotifyIcon()
-        icon.Icon = Icon.FromHandle(picture.GetHicon())
+        icon.Icon = Icon(str(ICON))
         icon.Text = f"{TITLE} ({SHORTCUT})"
         icon.ContextMenuStrip = menu
 

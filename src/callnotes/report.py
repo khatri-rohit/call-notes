@@ -1,10 +1,12 @@
 """Format times, transcripts and pages as text."""
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import assert_never
 
 from callnotes.models import (
     Block,
+    CallNotesError,
     ChartBlock,
     Content,
     Decision,
@@ -81,6 +83,24 @@ def heading_of(content: Content, mode: Mode, them: str) -> str:
             return point
         case _:
             assert_never(content)
+
+
+def fit_heading(content: Content, name: str, mode: Mode, them: str) -> Content:
+    """Return a note as it belongs under another heading: a point under "Decided" becomes a
+    decision. Only a task has a deadline, so that is lost when it becomes something else."""
+    task = content if isinstance(content, Task) else Task(content.text, Speaker.ME)
+    kinds: tuple[Content, ...] = (
+        content,
+        replace(task, owner=Speaker.ME),
+        replace(task, owner=Speaker.THEM),
+        Decision(content.text),
+        Question(content.text),
+        Point(content.text),
+    )
+    for kind in kinds:
+        if heading_of(kind, mode, them) == name:
+            return kind
+    raise CallNotesError("This heading is not on the page.")
 
 
 def _learning_heading(content: Content, them: str) -> str:

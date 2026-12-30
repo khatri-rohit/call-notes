@@ -9,6 +9,8 @@ import type {
   NotesPage,
   OpenTasks,
   PageId,
+  Place,
+  RunningWork,
   SettingsPage,
   Speaker,
   StartPage,
@@ -25,12 +27,24 @@ export type LineState =
   | { kind: "transcribing" }
   | { kind: "asking"; text: string; target: Block | null };
 
+/** Something that takes requests: an open note, or several notes together. */
+export type Composer = {
+  line: LineState;
+  /** The text in the line. It stays while you speak, wait or point at a block. */
+  draft: string;
+};
+
 /** The block that is chosen, and perhaps one box of its diagram. */
 export type Selection = { block: BlockId; node: string | null };
 
-export type OpenPage = {
-  kind: "page";
+export type OpenPage = Composer & {
   page: AnyPage;
+  /** How far down it was read, for when it is shown again. */
+  scroll: number;
+  /** Whether it changed while another note was shown. */
+  isNews: boolean;
+  /** Whether something is dragged, so that empty sections show where it can go. */
+  isMoving: boolean;
   isConversation: boolean;
   /** The note whose Why? is open. */
   explained: NoteId | null;
@@ -43,9 +57,6 @@ export type OpenPage = {
   selection: Selection | null;
   /** The block that a request changed or made. `old` is null for a new one. */
   changed: { id: BlockId; old: Block | null } | null;
-  line: LineState;
-  /** The text in the line. It stays while you speak, wait or point at a block. */
-  draft: string;
   /** How far the full pass is, and what it changed. */
   progress: string;
   pass: { summary: string; notes: NoteId[] } | null;
@@ -55,7 +66,28 @@ export type View =
   | { kind: "setup"; settings: SettingsPage; step: number }
   | { kind: "settings"; settings: SettingsPage }
   | { kind: "start" }
-  | OpenPage;
+  | { kind: "page"; id: PageId };
+
+/** A place to go back to. */
+export type Visited = { kind: "start"; scroll: number } | { kind: "page"; id: PageId };
+
+/** What the line is about. */
+export type Scope = "note" | "several" | "all";
+
+/** The line when it is about several notes. */
+export type Many = Composer & {
+  chosen: PageId[];
+  /** Change every chosen note, or give one answer from all of them. */
+  way: "each" | "one";
+};
+
+/** Something that ended, so that it can be looked up a moment later. */
+export type Finished = { id: PageId; heading: string; text: string; isProblem: boolean };
+
+export type Toast = {
+  text: string;
+  /** Offer to undo the last change of this page. */ undo: PageId | null;
+};
 
 /** The call that is recorded, also while another page is open. */
 export type Call = {
@@ -80,6 +112,16 @@ export type State = {
   mode: Mode;
   /** Null until Python has answered for the first time. */
   view: View | null;
+  /** The notes that are open, in the order of their tabs. */
+  tabs: OpenPage[];
+  trail: Visited[];
+  scope: Scope;
+  many: Many;
+  /** Everything that runs now, as Python reports it. */
+  work: RunningWork[];
+  finished: Finished[];
+  place: Place;
+  isNotchOpen: boolean;
   /** Null if Windows did not say what can be recorded. */
   start: StartPage | null;
   isStarting: boolean;
@@ -88,12 +130,20 @@ export type State = {
   hits: Hit[];
   tasks: OpenTasks;
   call: Call | null;
-  toast: string;
+  toast: Toast;
 };
 
 export const INITIAL: State = {
   mode: "work",
   view: null,
+  tabs: [],
+  trail: [],
+  scope: "note",
+  many: { chosen: [], way: "each", line: { kind: "ready" }, draft: "" },
+  work: [],
+  finished: [],
+  place: "bottom",
+  isNotchOpen: false,
   start: null,
   isStarting: false,
   search: "",
@@ -101,7 +151,7 @@ export const INITIAL: State = {
   hits: [],
   tasks: { mine: [], theirs: [], older: 0 },
   call: null,
-  toast: "",
+  toast: { text: "", undo: null },
 };
 
 let state = INITIAL;
@@ -114,10 +164,12 @@ export function update(change: Partial<State>) {
   listeners.forEach((listener) => listener());
 }
 
-/** Change the open page. If another view is open by now, there is nothing to change. */
-export function updatePage(change: (open: OpenPage) => Partial<OpenPage>) {
-  const open = openPage();
-  if (open) update({ view: { ...open, ...change(open) } });
+/** Change the note that is shown, or another open one. If it was closed, nothing happens. */
+export function updatePage(change: (open: OpenPage) => Partial<OpenPage>, id = shownId()) {
+  if (!state.tabs.some(({ page }) => page.id === id)) return;
+  update({
+    tabs: state.tabs.map((tab) => (tab.page.id === id ? { ...tab, ...change(tab) } : tab)),
+  });
 }
 
 /** Change the running call. If it has ended, there is nothing to change. */
@@ -125,7 +177,19 @@ export function updateCall(change: Partial<Call>) {
   if (state.call) update({ call: { ...state.call, ...change } });
 }
 
-export const openPage = () => (state.view?.kind === "page" ? state.view : null);
+const shownId = () => (state.view?.kind === "page" ? state.view.id : null);
+
+export const findTab = (id: PageId | null) =>
+  state.tabs.find(({ page }) => page.id === id) ?? null;
+
+/** What to call a page in tabs and lists. */
+export const nameOf = (page: AnyPage) =>
+  page.state === "page"
+    ? page.title || (page.is_call ? page.heading : "Untitled")
+    : page.heading;
+
+/** The note that is shown, if one is. */
+export const openPage = () => findTab(shownId());
 
 /** The page with notes that is open, if one is. */
 export function openNotes() {

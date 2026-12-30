@@ -6,7 +6,7 @@ command. Only the window uses this. The command line does one thing at a time an
 
 import shutil
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 
@@ -14,10 +14,10 @@ import numpy as np
 import soxr
 
 from callnotes import apps, audio, live, pipeline, sources, storage, wav
-from callnotes.ask import ask
+from callnotes.ask import answer, ask
 from callnotes.config import Settings
 from callnotes.edit import put_block
-from callnotes.models import BlockId, CallNotesError, Change, Page, PageId, Speaker
+from callnotes.models import Block, BlockId, CallNotesError, Change, Page, PageId, Speaker
 from callnotes.store import Store
 from callnotes.transcription import transcribe_piece
 
@@ -120,6 +120,14 @@ class Idle:
             return None
         # The page may have changed while the model was thinking.
         return store.change(page, lambda now: put_block(now, block, is_new=target is None))
+
+    def answer(self, pages: Sequence[Page], question: str) -> tuple[Block, ...]:
+        """Answer a question from several pages. Nothing is changed or saved."""
+        if not self._settings.uses_notes:
+            raise CallNotesError("No notes model is chosen. Open Settings to pick one.")
+        store = Store(self._settings)
+        read = [(page, store.load_lines(page.id)) for page in pages]
+        return answer(self._settings, read, question)
 
     def listen(self, microphone: str) -> "Speech":
         """Begin to listen to a spoken request."""

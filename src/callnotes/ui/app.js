@@ -262,6 +262,8 @@ function receive(event) {
             s.status = event.reason || "";
             if (isLive()) drawCaption();
             return;
+        case "work":
+            return; // this window asks for one thing at a time, so it has no list of them
         case "asked":
         case "ask_failed":
             return hearAsked(event);

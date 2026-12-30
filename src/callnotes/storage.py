@@ -77,6 +77,11 @@ class Call:
         return self.folder / "history"
 
     @property
+    def undone(self) -> Path:
+        """The folder with versions that were undone, for redo."""
+        return self.folder / "undone"
+
+    @property
     def notes(self) -> Path:
         """The finished notes in Markdown."""
         return self.folder / "notes.md"

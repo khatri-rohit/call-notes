@@ -17,6 +17,19 @@ from callnotes.storage import write_atomic
 
 FILE = "choices.json"  # one for each mode
 MODE_FILE = "mode.txt"
+SECTIONS_FILE = "sections.json"  # one for each mode
+NOTCH_FILE = "notch.txt"
+
+
+class Place(StrEnum):
+    """Where the line floats in the window."""
+
+    TOP_LEFT = "top-left"
+    TOP = "top"
+    TOP_RIGHT = "top-right"
+    BOTTOM_LEFT = "bottom-left"
+    BOTTOM = "bottom"
+    BOTTOM_RIGHT = "bottom-right"
 
 
 class Reason(StrEnum):
@@ -72,6 +85,45 @@ def load_mode(settings: Settings) -> Mode:
 def save_mode(settings: Settings, mode: Mode) -> None:
     """Remember the mode for the next start."""
     _write(settings.data_dir / MODE_FILE, mode)
+
+
+def load_place(settings: Settings) -> Place:
+    """Read where the line floats. At first it is at the bottom, below what is read."""
+    try:
+        return Place((settings.data_dir / NOTCH_FILE).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return Place.BOTTOM
+
+
+def save_place(settings: Settings, place: Place) -> None:
+    """Remember where the user put the line."""
+    _write(settings.data_dir / NOTCH_FILE, place)
+
+
+def order_sections(settings: Settings, names: Sequence[str]) -> list[str]:
+    """Put the headings of a page in the user's order. That is saved as positions, because a
+    heading can hold somebody's name. Without a usable one, they stay as they are."""
+    try:
+        order = json.loads((settings.mode_dir / SECTIONS_FILE).read_text(encoding="utf-8"))
+        if sorted(order) == [*range(len(names))]:
+            return [names[at] for at in order]
+    except (OSError, ValueError, TypeError):
+        pass
+    return [*names]
+
+
+def move_section(
+    settings: Settings, names: Sequence[str], name: str, before: str | None
+) -> None:
+    """Put a heading before another one, or at the end, on every page of this mode."""
+    if name not in names:
+        raise CallNotesError("This heading is not on the page.")
+    if name == before:
+        return
+    order = [other for other in order_sections(settings, names) if other != name]
+    order.insert(order.index(before) if before in order else len(order), name)
+    positions = [names.index(other) for other in order]
+    _write(settings.mode_dir / SECTIONS_FILE, json.dumps(positions))
 
 
 def _write(path: Path, text: str) -> None:

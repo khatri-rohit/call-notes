@@ -2,13 +2,22 @@ import { markLine, startCall } from "./actions/call";
 import {
   canAsk,
   choosePart,
-  finishListening,
   focusLine,
   isListening,
   listen,
+  releaseKeys,
 } from "./actions/line";
-import { changePage, explain, reachNote, showConversation } from "./actions/page";
-import { current, openNotes, openPage, updateCall } from "./state";
+import { stepBlock, stepNote } from "./actions/move";
+import {
+  changePage,
+  closeTab,
+  explain,
+  goBack,
+  reachNote,
+  showConversation,
+  showTab,
+} from "./actions/page";
+import { current, openNotes, openPage, update, updateCall } from "./state";
 
 const CONTROLS = "button,select,input,[contenteditable]";
 
@@ -25,6 +34,8 @@ export function onKeyDown(event: KeyboardEvent) {
   }
   if (event.key === "Escape" && current().call?.isPanelOpen)
     return updateCall({ isPanelOpen: false });
+  if (event.key === "Escape" && current().isNotchOpen) return update({ isNotchOpen: false });
+  if (event.altKey && !event.ctrlKey && onAltKey(event)) return event.preventDefault();
   const isInControl = event.target instanceof Element && !!event.target.closest(CONTROLS);
   if (event.ctrlKey ? onShortcut(event) : !isInControl && onPlainKey(event))
     event.preventDefault();
@@ -32,9 +43,34 @@ export function onKeyDown(event: KeyboardEvent) {
 
 /** Letting go of Space or Ctrl ends what they began. */
 export function onKeyUp(event: KeyboardEvent) {
-  const line = openPage()?.line;
-  const isHeld = line?.kind === "listening" && line.end === "hold";
-  if (isHeld && (event.code === "Space" || event.key === "Control")) void finishListening();
+  if (event.code === "Space" || event.key === "Control") releaseKeys();
+}
+
+/** Alt with an arrow: back, or move what is reached or chosen. */
+function onAltKey(event: KeyboardEvent) {
+  const isTyping =
+    event.target instanceof Element && event.target.closest("input,[contenteditable]:focus");
+  if (event.key === "ArrowLeft" && current().trail.length) {
+    void goBack();
+    return true;
+  }
+  if (isTyping || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return false;
+  const step = event.key === "ArrowUp" ? -1 : 1;
+  const page = openNotes();
+  const open = openPage();
+  if (!page || page.is_live || !open || open.isConversation) return false;
+  if (open.selection) void stepBlock(page, open.selection.block, step);
+  else if (open.reached) void stepNote(page, open.reached, step);
+  return true;
+}
+
+/** Show the next open note. */
+function showNextTab(step: 1 | -1) {
+  const { tabs } = current();
+  if (!tabs.length) return;
+  const at = tabs.findIndex((tab) => tab === openPage());
+  const next = tabs[(Math.max(at, step > 0 ? -1 : 0) + step + tabs.length) % tabs.length];
+  void showTab(next.page.id);
 }
 
 /** Do what a key with Ctrl means. Returns whether it means anything here. */
@@ -57,7 +93,18 @@ function onShortcut(event: KeyboardEvent) {
       return true;
     case "z":
       if (!page || page.is_live || isTyping) return false;
-      void changePage("undo");
+      void changePage(event.shiftKey ? "redo" : "undo");
+      return true;
+    case "y":
+      if (!page || page.is_live || isTyping) return false;
+      void changePage("redo");
+      return true;
+    case "tab":
+      showNextTab(event.shiftKey ? -1 : 1);
+      return true;
+    case "w":
+      if (!openPage()) return false;
+      void closeTab(openPage()!.page.id);
       return true;
     default:
       return false;

@@ -1,7 +1,8 @@
 import type { Answers } from "../contract";
 import { ask } from "../python";
-import { current, openNotes, update, updateCall } from "../state";
+import { current, findTab, openNotes, update, updateCall } from "../state";
 import { notify } from "../toast";
+import { putTab } from "./go";
 import { refreshPage, showNewNotes, showPage } from "./page";
 import { loadStart, openPageById, openStart } from "./start";
 
@@ -30,7 +31,12 @@ export async function followCall(problem = "") {
   const wasOpen = openNotes()?.is_live;
   update({ call: null });
   if (call && wasOpen) await openPageById(call.id);
-  else if (view?.kind === "start") await openStart();
+  else if (call && findTab(call.id)) {
+    const ended = await ask("open", call.id);
+    if (ended) putTab(ended.page);
+  }
+  if (wasOpen) return;
+  if (view?.kind === "start") await openStart();
 }
 
 export async function showCall({

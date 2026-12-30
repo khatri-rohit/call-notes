@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from typing import Any, ClassVar, Literal
 
+from callnotes.choices import Place
 from callnotes.models import (
     Block,
     BlockId,
@@ -56,6 +57,7 @@ class NotesPage:
     is_improving: bool
     has_audio: bool
     can_undo: bool
+    can_redo: bool
     unheard: str
     headings: Sequence[str]
     opening: Sequence[tuple[str, bool]]
@@ -78,6 +80,17 @@ class OtherPage:
 
 
 AnyPage = NotesPage | OtherPage
+
+
+@dataclass(frozen=True)
+class RunningWork:
+    """Something that runs now: a call, a request on one page or on several, or a full pass."""
+
+    id: PageId
+    kind: Literal["call", "request", "question", "improving"]
+    heading: str
+    text: str
+    mode: Mode
 
 
 # --- answers
@@ -174,6 +187,27 @@ class OpenTasks:
     mine: Sequence[ListedTask]
     theirs: Sequence[ListedTask]
     older: int
+
+
+@dataclass(frozen=True)
+class Work:
+    """Everything that runs now."""
+
+    work: Sequence[RunningWork]
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A question about several pages is asked. Its answer will be the page with this name."""
+
+    id: PageId
+
+
+@dataclass(frozen=True)
+class NotchPlace:
+    """Where the line floats in the window."""
+
+    place: Place
 
 
 @dataclass(frozen=True)
@@ -317,9 +351,11 @@ class CallEvent:
 
 @dataclass(frozen=True)
 class AskedEvent:
-    """A request was carried out."""
+    """A request was carried out. The answer about several pages is a new page."""
 
     type: ClassVar[str] = "asked"
+    id: PageId
+    is_question: bool
     changed: BlockId | None
     page: AnyPage
 
@@ -329,7 +365,18 @@ class AskFailedEvent:
     """A request could not be carried out."""
 
     type: ClassVar[str] = "ask_failed"
+    id: PageId
+    is_question: bool
+    heading: str
     error: str
+
+
+@dataclass(frozen=True)
+class WorkEvent:
+    """Something began or ended."""
+
+    type: ClassVar[str] = "work"
+    work: Sequence[RunningWork]
 
 
 @dataclass(frozen=True)
@@ -373,6 +420,7 @@ Event = (
     | CallEvent
     | AskedEvent
     | AskFailedEvent
+    | WorkEvent
     | ProgressEvent
     | ImprovedEvent
     | ProblemEvent

@@ -10,7 +10,7 @@ import {
 } from "../actions/page";
 import { Editable } from "../components/Editable";
 import type { NotesPage, OtherPage } from "../contract";
-import { useAppState, type OpenPage } from "../state";
+import { nameOf, useAppState, type OpenPage } from "../state";
 import { BlockView } from "./BlockView";
 import { ConversationView } from "./ConversationView";
 import { NotesView } from "./NotesView";
@@ -18,7 +18,7 @@ import { NotesView } from "./NotesView";
 export function PageView({ open }: { open: OpenPage }) {
   const { page } = open;
   return (
-    <main onClick={page.state === "page" ? chooseBlock : undefined}>
+    <main key={page.id} onClick={page.state === "page" ? chooseBlock : undefined}>
       <div className="wrap" id="p">
         {page.state === "page" ? (
           <Notes open={open} page={page} />
@@ -32,13 +32,13 @@ export function PageView({ open }: { open: OpenPage }) {
 
 /** Choose the block that was clicked, or none beside them. A diagram chooses its boxes. */
 function chooseBlock({ target }: MouseEvent) {
-  if (!canAsk() || !(target instanceof Element) || target.closest(".node")) return;
+  if (!canAsk() || !(target instanceof Element) || target.closest(".node,button")) return;
   choosePart(target.closest<HTMLElement>(".blk")?.dataset.b ?? null);
 }
 
 function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
   const isLive = page.is_live;
-  const title = page.title || (page.is_call ? page.heading : "Untitled");
+  const title = nameOf(page);
   return (
     <>
       <Editable
@@ -68,6 +68,7 @@ function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
             {page.blocks.map((block) => (
               <BlockView
                 key={block.id}
+                page={page}
                 block={block}
                 chosen={open.selection?.block === block.id ? open.selection : null}
                 changed={open.changed?.id === block.id ? open.changed : null}

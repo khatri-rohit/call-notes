@@ -70,6 +70,7 @@ const makePage = (more: Partial<NotesPage> = {}): NotesPage => ({
   is_improving: false,
   has_audio: true,
   can_undo: false,
+  can_redo: false,
   unheard: "",
   headings: ["For me", "For Asha", "Decided"],
   opening: [],
@@ -125,6 +126,11 @@ beforeEach(() => {
     pages: () => ({ pages: [{ id: "c1", day: "Today", heading: "Launch", about: "" }] }),
     open_tasks: () => ({ mine: [], theirs: [], older: 0 }),
     open: () => ({ page: makePage() }),
+    work: () => ({ work: [] }),
+    notch_place: () => ({ place: "bottom" }),
+    move_notch: () => ({ place: "bottom" }),
+    ask: () => ({}),
+    ask_all: () => ({ id: "q1" }),
   };
   const api = new Proxy({} as NonNullable<Window["pywebview"]>["api"], {
     get:
@@ -137,6 +143,7 @@ beforeEach(() => {
   window.pywebview = { api };
   Element.prototype.scrollTo = () => {};
   Element.prototype.scrollIntoView = () => {};
+  document.elementFromPoint = () => null;
   window.matchMedia = () => ({ matches: true }) as MediaQueryList;
 });
 afterEach(() => {
@@ -413,7 +420,13 @@ test("a request about a block changes that block, and its words come back on a f
   fireEvent.change(say(), { target: { value: "add a step" } });
   fireEvent.click(button("Enter"));
   await waitFor(() => expect(asked("ask")).toEqual([["c1", "add a step", "b1"]]));
-  receive({ type: "ask_failed", error: "That did not work." });
+  receive({
+    type: "ask_failed",
+    id: "c1",
+    is_question: false,
+    heading: "Launch",
+    error: "That did not work.",
+  });
   expect(say().value).toBe("add a step");
 });
 
@@ -589,4 +602,227 @@ test("a copied or refused page stays open", async () => {
 test("a topic that was moved to Work still shows its notes", async () => {
   await openPage(makePage({ is_call: false }));
   expect(notes().map((note) => note.textContent)).toEqual(["Send Q&A"]);
+});
+
+/** Open a second note from the list, so that both have a tab. */
+async function openTwo() {
+  const second = makePage({ id: "c2", title: "Hiring", heading: "Hiring" });
+  answers.pages = () => ({
+    pages: [
+      { id: "c1", day: "Today", heading: "Launch", about: "" },
+      { id: "c2", day: "Today", heading: "Hiring", about: "" },
+    ],
+  });
+  answers.open = (id) => ({ page: id === "c2" ? second : makePage() });
+  await openStart();
+  fireEvent.click(button(/^Today.*Launch/));
+  await screen.findByRole("button", { name: "Delete" });
+  fireEvent.click(button("All notes"));
+  fireEvent.click(await screen.findByRole("button", { name: /^Today.*Hiring/ }));
+  await waitFor(() => expect(document.querySelector("h1")?.textContent).toBe("Hiring"));
+}
+const title = () => document.querySelector("h1")?.textContent;
+
+test("each open note keeps what is typed in its line, and Back goes the way that was gone", async () => {
+  await openTwo();
+  fireEvent.change(say(), { target: { value: "for hiring" } });
+  fireEvent.click(button("Show Launch"));
+  await waitFor(() => expect(title()).toBe("Launch"));
+  expect(say().value).toBe("");
+  fireEvent.click(button("Back"));
+  await waitFor(() => expect(title()).toBe("Hiring"));
+  expect(say().value).toBe("for hiring");
+  fireEvent.keyDown(document.body, { key: "ArrowLeft", altKey: true });
+  await screen.findByRole("button", { name: "Start" });
+});
+
+test("a closed note leaves the next one open, and the last one shows the list", async () => {
+  await openTwo();
+  fireEvent.click(button("Close Hiring"));
+  await waitFor(() => expect(title()).toBe("Launch"));
+  expect(screen.queryByRole("button", { name: "Show Hiring" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "w", ctrlKey: true });
+  await screen.findByRole("button", { name: "Start" });
+  expect(document.querySelector("#tabs")).toBeNull();
+});
+
+test("one request goes to every chosen note, and each answer to its own", async () => {
+  await openTwo();
+  fireEvent.click(button("This note"));
+  fireEvent.click(button("Several"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Launch/ }));
+  expect(screen.getByRole("checkbox", { name: /Hiring/ }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  fireEvent.change(say(), { target: { value: "make a table" } });
+  fireEvent.click(button("Enter"));
+  await waitFor(() =>
+    expect(asked("ask")).toEqual([
+      ["c2", "make a table", null],
+      ["c1", "make a table", null],
+    ]),
+  );
+  receive({
+    type: "asked",
+    id: "c1",
+    is_question: false,
+    changed: "b1",
+    page: makePage({ blocks: [FLOW] }),
+  });
+  expect(title()).toBe("Hiring"); // the user is not taken away from this note
+  expect(button("Show Launch, changed")).toBeTruthy();
+  receive({
+    type: "ask_failed",
+    id: "c2",
+    is_question: false,
+    heading: "Hiring",
+    error: "That did not work.",
+  });
+  fireEvent.click(button("This note"));
+  expect(say().value).toBe("");
+});
+
+test("a question about all notes opens its answer, and its words come back if it fails", async () => {
+  await openStart();
+  fireEvent.change(say(), { target: { value: "What did we decide?" } });
+  fireEvent.keyDown(say(), { key: "Enter" });
+  await waitFor(() => expect(asked("ask_all")).toEqual([["What did we decide?", null]]));
+  receive({
+    type: "ask_failed",
+    id: "q1",
+    is_question: true,
+    heading: "What",
+    error: "The model is not answering.",
+  });
+  expect(say().value).toBe("What did we decide?");
+  fireEvent.keyDown(say(), { key: "Enter" });
+  await waitFor(() => expect(asked("ask_all")).toHaveLength(2));
+  const page = makePage({ id: "q1", title: "What did we decide?", is_call: false, notes: [] });
+  receive({ type: "asked", id: "q1", is_question: true, changed: null, page });
+  await waitFor(() => expect(title()).toBe("What did we decide?"));
+});
+
+test("what runs is listed, and one of them can be stopped", async () => {
+  await openStart();
+  const running = { kind: "request" as const, mode: "work" as const, text: "a table" };
+  receive({
+    type: "work",
+    work: [
+      { ...running, id: "c1", heading: "Launch" },
+      { ...running, id: "c2", heading: "Hiring" },
+    ],
+  });
+  fireEvent.click(button(/2 running/));
+  fireEvent.click(button("Stop Hiring"));
+  await waitFor(() => expect(asked("stop_ask")).toEqual([["c2"]]));
+  receive({ type: "work", work: [] });
+  screen.getByText("Nothing is running.");
+});
+
+test("a note is moved with the keyboard, inside its section and into the next", async () => {
+  const notes = [task("i1", "One"), task("i2", "Two")];
+  answers.move_note = () => ({ page: makePage({ notes }) });
+  await openPage(makePage({ notes }));
+  fireEvent.keyDown(button("Move One"), { key: "ArrowDown" });
+  await waitFor(() => expect(asked("move_note")).toEqual([["c1", "i1", "For me", null]]));
+  fireEvent.keyDown(button("Move Two"), { key: "ArrowUp" });
+  await waitFor(() => expect(asked("move_note")[1]).toEqual(["c1", "i2", "For me", "i1"]));
+  fireEvent.keyDown(button("Move Two"), { key: "ArrowDown" });
+  await waitFor(() => expect(asked("move_note")[2]).toEqual(["c1", "i2", "For Asha", null]));
+  fireEvent.keyDown(button("Move One"), { key: "ArrowUp" });
+  await act(async () => {});
+  expect(asked("move_note")).toHaveLength(3); // it is the first already
+});
+
+test("a note is dragged into an empty section, and Escape gives up", async () => {
+  await openPage(makePage({ notes: [task("i1", "One"), task("i2", "Two")] }));
+  const drag = (name: string) => {
+    point(button("Move One"), "pointerDown", 10, 10);
+    point(document.body, "pointerMove", 40, 40);
+    const section = document.querySelector<HTMLElement>(`[data-group="${name}"]`)!;
+    document.elementFromPoint = () => section.querySelector("p, .it");
+    point(document.body, "pointerMove", 50, 50);
+  };
+  drag("Decided");
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  point(document.body, "pointerUp", 50, 50);
+  expect(asked("move_note")).toHaveLength(0);
+  expect(document.querySelector(".drag-copy")).toBeNull();
+  drag("Decided");
+  point(document.body, "pointerUp", 50, 50);
+  await waitFor(() => expect(asked("move_note")).toEqual([["c1", "i1", "Decided", null]]));
+  await screen.findByText("Moved to Decided");
+});
+
+test("a removed note can be brought back from the message", async () => {
+  await openPage();
+  answers.remove_note = () => ({ page: makePage({ notes: [], can_undo: true }) });
+  answers.undo = () => ({ page: makePage({ can_redo: true }) });
+  fireEvent.click(button("Remove note: Send Q&A"));
+  await waitFor(() => expect(notes()).toHaveLength(0));
+  fireEvent.click(document.querySelector("#toast button")!);
+  await waitFor(() => expect(notes()).toHaveLength(1));
+  answers.redo = () => ({ page: makePage({ notes: [], can_undo: true }) });
+  fireEvent.keyDown(document.body, { key: "y", ctrlKey: true });
+  await waitFor(() => expect(asked("redo")).toEqual([["c1"]]));
+});
+
+test("the message stops offering Undo once something else is changed", async () => {
+  await openPage();
+  answers.remove_note = () => ({ page: makePage({ notes: [], can_undo: true }) });
+  fireEvent.click(button("Remove note: Send Q&A"));
+  await waitFor(() => expect(document.querySelector("#toast button")).not.toBeNull());
+  fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  expect(document.querySelector("#toast button")).toBeNull();
+  await waitFor(() => expect(asked("undo")).toHaveLength(1));
+});
+
+test("sections and tables move, and stay inside the page", async () => {
+  const decided: NoteView = {
+    id: "i2",
+    group: "Decided",
+    content: { kind: "decision", text: "Go" },
+    quotes: [],
+  };
+  const page = makePage({
+    notes: [task("i1", "One"), decided],
+    blocks: [FLOW, { ...FLOW, id: "b2", title: "Second" }],
+  });
+  answers.move_section = answers.move_block = () => ({ page });
+  await openPage(page);
+  expect(button("Move the section For me up")).toHaveProperty("disabled", true);
+  fireEvent.click(button("Move the section Decided up"));
+  await waitFor(() => expect(asked("move_section")).toEqual([["c1", "Decided", "For me"]]));
+  fireEvent.keyDown(button("Move Flow"), { key: "ArrowDown" });
+  await waitFor(() => expect(asked("move_block")).toEqual([["c1", "b1", null]]));
+});
+
+test("the line can be put elsewhere by dragging and with the arrow keys", async () => {
+  await openPage();
+  const place = () => document.querySelector<HTMLElement>("#line")!.dataset.place;
+  expect(place()).toBe("bottom");
+  fireEvent.keyDown(button("Move this bar"), { key: "ArrowRight" });
+  expect(place()).toBe("bottom-right");
+  point(button("Move this bar"), "pointerDown", 900, 700);
+  point(document.body, "pointerMove", 30, 20);
+  point(document.body, "pointerUp", 30, 20);
+  expect(place()).toBe("top-left");
+  expect(asked("move_notch")).toEqual([["bottom-right"], ["top-left"]]);
+  fireEvent.doubleClick(button("Move this bar"));
+  expect(place()).toBe("bottom");
+});
+
+test("speaking goes on in the note where it began, when another one is shown", async () => {
+  await openTwo();
+  answers.heard = () => ({ text: "for hiring" });
+  fireEvent.pointerDown(button("Speak"));
+  await act(async () => {});
+  fireEvent.click(button("Show Launch"));
+  await waitFor(() => expect(title()).toBe("Launch"));
+  await act(() => new Promise((done) => setTimeout(done, 450)));
+  fireEvent.pointerUp(document.body);
+  await waitFor(() => expect(asked("heard")).toHaveLength(1));
+  expect(say().value).toBe("");
+  fireEvent.click(button("Show Hiring"));
+  await waitFor(() => expect(say().value).toBe("for hiring"));
 });
