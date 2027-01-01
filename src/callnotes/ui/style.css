@@ -1,4 +1,4 @@
-/* The agreed look, see docs/design.md. Yellow is the only colour and means "look here". */
+/* The look of the old window. Yellow is the only colour and means "look here". */
 @font-face {
     font-family: "Hanken Grotesk";
     src: url("fonts/hanken-grotesk.woff2") format("woff2");

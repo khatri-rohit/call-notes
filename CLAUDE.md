@@ -2,15 +2,11 @@
 
 Records calls on Windows, transcribes them on this PC, and turns them into notes. Python 3.11, `uv`.
 
-**Continue here:** [docs/plan.md](docs/plan.md) says which step is next and when it is done. Tick its
-boxes as you finish.
+**The code is the only source of truth.** Each module begins with what it does and why. Begin with
+`src/callnotes/models.py` for the data, and `web/src/state.ts` for the window. Tests say what must stay true.
 
-| Read | For |
-|---|---|
-| [docs/plan.md](docs/plan.md) | Order of work, tasks, the notes prompt |
-| [docs/architecture.md](docs/architecture.md) | Decisions, modules, types, data |
-| [docs/design.md](docs/design.md), [docs/mockup/index.html](docs/mockup/index.html) | The agreed look and behaviour |
-| [docs/reference.md](docs/reference.md) | Lessons, test methods, phase 3 prompts |
+[docs/deployment.md](docs/deployment.md) is the only document: how a change reaches users. Never write a document
+that explains how the code works, or a plan. Put a reason beside the code that it protects.
 
 ## Checks
 
@@ -23,8 +19,7 @@ uv run pytest
 
 ## Rules
 
-- The decisions in the architecture are agreed. If one turns out wrong, say so and ask. Do not
-  quietly build something else.
+- If a reason written in the code turns out wrong, say so and ask. Do not quietly build something else.
 - The command line keeps working after every step.
 - Only `cli.py` prints. Every public function has a one-line description.
 - Never record a real microphone in a test, and never put content from real calls in the project.

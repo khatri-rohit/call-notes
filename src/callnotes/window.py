@@ -1,4 +1,4 @@
-"""The window. The web page in ui/ calls the methods of Api, and gets events back.
+"""The window. The React page in web/ calls the methods of Api, and gets events back.
 
 Everything about recording runs on one thread, because Windows ties audio devices to it.
 """

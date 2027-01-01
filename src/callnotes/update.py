@@ -39,7 +39,8 @@ PART_LINES = 150
 ATTEMPTS = 3
 RETRY_SECONDS = 5.0
 
-# Tested. Change it only together with check-model.
+# Tested. Change it only together with check-model. Say what is worth noting, never how much: a
+# limit such as "at most one point per ten lines" made the model drop facts.
 PROMPT = """You keep notes of a call. "Me" is the reader, "Them" is the other side. You get \
 the notes so far, a few earlier lines for context, and new numbered lines. Reply with JSON only:
 {"title":"2 to 4 words","new":[ITEM],"changed":[{"id":"i1", ...ITEM}],\
