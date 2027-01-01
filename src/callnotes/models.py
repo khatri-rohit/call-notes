@@ -110,6 +110,15 @@ class Note:
 
 
 @dataclass(frozen=True)
+class NoteEdits:
+    """What a request does to the notes of a page. The old notes are as the model saw them."""
+
+    added: tuple[Content, ...] = ()
+    changed: tuple[tuple[Note, Content], ...] = ()
+    removed: tuple[Note, ...] = ()
+
+
+@dataclass(frozen=True)
 class TextBlock:
     """A piece of text on a page, or a message that is ready to be sent."""
 

@@ -146,6 +146,9 @@ and the chosen app of one never show in the other. You cannot switch while recor
   still unclear.
 - Ask for an explanation, a study plan or a diagram in the line. Here the model may use what it knows, so
   check what matters. In Work it only uses your page.
+- Say **add this to learning**, **update key ideas** or **mark it as learned** in the line, and your points
+  change instead: they are written, corrected, joined, moved or removed. **Undo** takes it back. To get
+  a table or a text about them, say so: "make a table of my key ideas".
 
 **Move to Personal** and **Copy to Personal** are at the bottom of every page, and **Move to Work** and
 **Copy to Work** in the other mode. The recording, the conversation and the history go along. A copy is

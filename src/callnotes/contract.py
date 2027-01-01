@@ -357,6 +357,7 @@ class AskedEvent:
     id: PageId
     is_question: bool
     changed: BlockId | None
+    notes: Sequence[NoteId]  # new or changed by the request
     page: AnyPage
 
 

@@ -4,8 +4,9 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 
-from callnotes.ask import UNPROVEN, answer, change_block, create_block
+from callnotes.ask import UNPROVEN, answer, ask, change_block, create_block
 from callnotes.config import Settings
+from callnotes.edit import edit_notes
 from callnotes.models import (
     Block,
     CallInfo,
@@ -18,6 +19,7 @@ from callnotes.models import (
     Node,
     NodeKind,
     Note,
+    NoteEdits,
     NoteId,
     Notes,
     Page,
@@ -46,6 +48,8 @@ REVENUE = "draw a chart of our revenue this year"
 PLANS = "make a table comparing two plans, free is zero dollars and pro is twelve dollars"
 EXPLAIN = "Explain recursion to me simply, and what the call stack has to do with it"
 STUDY_PLAN = "Make a study plan to learn SQL basics in one week"
+ADD_LEARNING = "add this into learning, um, how database joins work"
+UPDATE_IDEAS = "update key ideas, the cache one should also say that it can get out of date"
 FOLLOW_UP = "Write the follow-up message"
 LUNCH = "Lunch is on Thursday at the Italian place"
 
@@ -281,6 +285,34 @@ def check_learning_requests(settings: Settings) -> dict[str, bool]:
             else len(plan.nodes) > 2
             if isinstance(plan, DiagramBlock)
             else isinstance(plan, TextBlock) and len(plan.text) > 2 * len(STUDY_PLAN)
+        ),
+    } | _check_note_requests(settings)
+
+
+def _check_note_requests(settings: Settings) -> dict[str, bool]:
+    """Ask for changes to notes, which must leave the other notes alone."""
+    cache = Note(NoteId("i1"), Point("Cache: keeps results so they are not computed again"))
+    index = Note(NoteId("i2"), Point("Index: a sorted copy that makes searching fast"))
+    page = Page(PageId("check"), mode=settings.mode, notes=(cache, index))
+
+    def after(request: str) -> Notes:
+        """Return the notes after a request, or none if it failed."""
+        try:
+            made = ask(settings, page, [], request)
+            return edit_notes(page, made).notes if isinstance(made, NoteEdits) else ()
+        except CallNotesError:
+            return ()
+
+    added, updated = after(ADD_LEARNING), after(UPDATE_IDEAS)
+    return {
+        "Something to learn is added": (
+            added[:2] == (cache, index) and _mentions(added[2:], "join", kind=Task)
+        ),
+        "A key idea is completed in its place": (
+            len(updated) == 2
+            and updated[1] == index
+            and "cache" in updated[0].content.text.lower()
+            and updated[0].content != cache.content
         ),
     }
 

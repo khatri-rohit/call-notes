@@ -378,6 +378,7 @@ export type AskedEvent = {
   id: PageId;
   is_question: boolean;
   changed: BlockId | null;
+  notes: Array<NoteId>;
   page: NotesPage | OtherPage;
 };
 

@@ -15,6 +15,7 @@ from callnotes.models import (
     Edge,
     Node,
     Note,
+    NoteEdits,
     NoteId,
     Notes,
     Page,
@@ -79,6 +80,29 @@ def add_task(page: Page, text: str) -> Page:
     task = Task(text.strip(), Speaker.ME)
     new = Note(next_note_id(n.id for n in page.notes), task, is_mine=True)
     return replace(page, notes=(*page.notes, new))
+
+
+def edit_notes(page: Page, edits: NoteEdits) -> Page:
+    """Carry out what the user asked for. These notes are the user's from then on. A note that
+    was changed or removed while the model was thinking stays as it is now."""
+    now = {note.id: note for note in page.notes}
+    for old, content in edits.changed:
+        note = now.get(old.id)
+        if note and note.content == old.content:
+            now[old.id] = replace(note, content=content, is_mine=True)
+    for old in edits.removed:
+        note = now.get(old.id)
+        if note and note.content == old.content:
+            del now[old.id]
+    used = [note.id for note in page.notes]
+    for content in edits.added:
+        new = Note(next_note_id(used), content, is_mine=True)
+        used.append(new.id)
+        now[new.id] = new
+    notes = tuple(now.values())
+    if notes == page.notes:
+        raise CallNotesError("These notes changed meanwhile. Ask again.")
+    return replace(page, notes=notes)
 
 
 def mark_line(page: Page, line: Utterance) -> Page:

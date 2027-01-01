@@ -1,6 +1,14 @@
 /** The window with a pretend Python. Every test does what a user does, and looks at what the
  * user sees or what Python is asked. All words are made up. */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../src/App";
 import type {
@@ -667,6 +675,7 @@ test("one request goes to every chosen note, and each answer to its own", async 
     id: "c1",
     is_question: false,
     changed: "b1",
+    notes: [],
     page: makePage({ blocks: [FLOW] }),
   });
   expect(title()).toBe("Hiring"); // the user is not taken away from this note
@@ -698,8 +707,33 @@ test("a question about all notes opens its answer, and its words come back if it
   fireEvent.keyDown(say(), { key: "Enter" });
   await waitFor(() => expect(asked("ask_all")).toHaveLength(2));
   const page = makePage({ id: "q1", title: "What did we decide?", is_call: false, notes: [] });
-  receive({ type: "asked", id: "q1", is_question: true, changed: null, page });
+  receive({ type: "asked", id: "q1", is_question: true, changed: null, notes: [], page });
   await waitFor(() => expect(title()).toBe("What did we decide?"));
+});
+
+test("a request that changes notes marks them and offers Undo", async () => {
+  const before = [task("i1", "One")];
+  const after = [...before, task("i2", "Learn joins")];
+  answers.undo = () => ({ page: makePage({ notes: before }) });
+  await openPage(makePage({ notes: before }));
+  fireEvent.change(say(), { target: { value: "add joins to learning" } });
+  fireEvent.click(button("Enter"));
+  await waitFor(() => expect(asked("ask")).toEqual([["c1", "add joins to learning", null]]));
+  receive({
+    type: "asked",
+    id: "c1",
+    is_question: false,
+    changed: null,
+    notes: ["i2"],
+    page: makePage({ notes: after }),
+  });
+  expect(say().value).toBe("");
+  expect(screen.getByText("Learn joins").closest("mark")).toBeTruthy();
+  expect(screen.getByText("One").closest("mark")).toBeNull();
+  const toast = screen.getByText("Notes changed").parentElement!;
+  fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.queryByText("Learn joins")).toBeNull());
+  expect(asked("undo")).toHaveLength(1);
 });
 
 test("what runs is listed, and one of them can be stopped", async () => {

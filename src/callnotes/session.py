@@ -16,8 +16,17 @@ import soxr
 from callnotes import apps, audio, live, pipeline, sources, storage, wav
 from callnotes.ask import answer, ask
 from callnotes.config import Settings
-from callnotes.edit import put_block
-from callnotes.models import Block, BlockId, CallNotesError, Change, Page, PageId, Speaker
+from callnotes.edit import edit_notes, put_block
+from callnotes.models import (
+    Block,
+    BlockId,
+    CallNotesError,
+    Change,
+    NoteEdits,
+    Page,
+    PageId,
+    Speaker,
+)
 from callnotes.store import Store
 from callnotes.transcription import transcribe_piece
 
@@ -115,11 +124,13 @@ class Idle:
             raise CallNotesError("No notes model is chosen. Open Settings to pick one.")
         store = Store(self._settings)
         before = store.load(page)
-        block = ask(self._settings, before, store.load_lines(page), request, target)
+        made = ask(self._settings, before, store.load_lines(page), request, target)
         if not is_wanted():
             return None
         # The page may have changed while the model was thinking.
-        return store.change(page, lambda now: put_block(now, block, is_new=target is None))
+        if isinstance(made, NoteEdits):
+            return store.change(page, lambda now: edit_notes(now, made))
+        return store.change(page, lambda now: put_block(now, made, is_new=target is None))
 
     def answer(self, pages: Sequence[Page], question: str) -> tuple[Block, ...]:
         """Answer a question from several pages. Nothing is changed or saved."""
