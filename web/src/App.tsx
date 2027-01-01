@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { showCall } from "./actions/call";
 import { releaseSpeak } from "./actions/line";
 import { loadMode, loadNotch, openStart } from "./actions/start";
+import { undoAtHome } from "./actions/home";
 import { undoFromToast } from "./actions/page";
 import { Header } from "./components/Header";
 import { Notch } from "./components/Notch";
@@ -9,7 +10,7 @@ import { Tabs } from "./components/Tabs";
 import { receive } from "./events";
 import { onKeyDown, onKeyUp } from "./keyboard";
 import { ask } from "./python";
-import { openPage, update, useAppState } from "./state";
+import { openPage, update, useAppState, type Toast } from "./state";
 import { PageView } from "./views/PageView";
 import { SettingsView } from "./views/SettingsView";
 import { SetupView } from "./views/SetupView";
@@ -24,6 +25,10 @@ async function begin() {
   if (settings?.needs_setup) return update({ view: { kind: "setup", settings, step: 0 } });
   await openStart();
 }
+
+/** Take back the change that the message is about. */
+const undoLast = (undo: Toast["undo"]) =>
+  undo === "home" ? undoAtHome() : undo && undoFromToast(undo.page);
 
 export function App() {
   useEffect(() => {
@@ -48,7 +53,7 @@ export function App() {
       <Notch />
       <div id="toast" role="status" data-place={place}>
         {toast.text}
-        {toast.undo && <button onClick={() => void undoFromToast(toast.undo!)}>Undo</button>}
+        {toast.undo && <button onClick={() => void undoLast(toast.undo)}>Undo</button>}
       </div>
     </>
   );

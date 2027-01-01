@@ -143,6 +143,15 @@ def write_atomic(path: Path, text: str) -> None:
     os.replace(draft, path)
 
 
+def write_remembered(path: Path, text: str) -> None:
+    """Write a small file with a choice of the user, and make its folder if it is missing."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, text)
+    except OSError as e:
+        raise CallNotesError(f"Cannot write {path}: {e.strerror}.") from e
+
+
 def create_data_folders(settings: Settings) -> None:
     """Create the data folders, because Docker refuses to mount one that is missing."""
     try:

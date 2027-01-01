@@ -7,13 +7,12 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from enum import StrEnum
-from pathlib import Path
 
 from callnotes.apps import CALL_APPS, App
 from callnotes.config import Settings
 from callnotes.models import CallNotesError, Mode
 from callnotes.sources import DeviceNames
-from callnotes.storage import write_atomic
+from callnotes.storage import write_remembered
 
 FILE = "choices.json"  # one for each mode
 MODE_FILE = "mode.txt"
@@ -71,7 +70,7 @@ def load(settings: Settings) -> Remembered:
 
 def save(settings: Settings, choices: Remembered) -> None:
     """Remember the choices for the next call."""
-    _write(settings.mode_dir / FILE, json.dumps(asdict(choices), ensure_ascii=False))
+    write_remembered(settings.mode_dir / FILE, json.dumps(asdict(choices), ensure_ascii=False))
 
 
 def load_mode(settings: Settings) -> Mode:
@@ -84,7 +83,7 @@ def load_mode(settings: Settings) -> Mode:
 
 def save_mode(settings: Settings, mode: Mode) -> None:
     """Remember the mode for the next start."""
-    _write(settings.data_dir / MODE_FILE, mode)
+    write_remembered(settings.data_dir / MODE_FILE, mode)
 
 
 def load_place(settings: Settings) -> Place:
@@ -97,7 +96,7 @@ def load_place(settings: Settings) -> Place:
 
 def save_place(settings: Settings, place: Place) -> None:
     """Remember where the user put the line."""
-    _write(settings.data_dir / NOTCH_FILE, place)
+    write_remembered(settings.data_dir / NOTCH_FILE, place)
 
 
 def order_sections(settings: Settings, names: Sequence[str]) -> list[str]:
@@ -123,16 +122,7 @@ def move_section(
     order = [other for other in order_sections(settings, names) if other != name]
     order.insert(order.index(before) if before in order else len(order), name)
     positions = [names.index(other) for other in order]
-    _write(settings.mode_dir / SECTIONS_FILE, json.dumps(positions))
-
-
-def _write(path: Path, text: str) -> None:
-    """Write a small file, and make its folder if it is missing."""
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_atomic(path, text)
-    except OSError as e:
-        raise CallNotesError(f"Cannot write {path}: {e.strerror}.") from e
+    write_remembered(settings.mode_dir / SECTIONS_FILE, json.dumps(positions))
 
 
 def choose_device(remembered: str | None, setting: str, devices: DeviceNames) -> Choice:

@@ -9,6 +9,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from typing import Any, ClassVar, Literal
 
 from callnotes.choices import Place
+from callnotes.home import HomeList
 from callnotes.models import (
     Block,
     BlockId,
@@ -144,11 +145,12 @@ class ListedPage:
     day: str
     heading: str
     about: str
+    is_pinned: bool
 
 
 @dataclass(frozen=True)
 class Pages:
-    """The list of pages, newest first."""
+    """The list of pages: pins, and then the newest first, unless the user moved them."""
 
     pages: Sequence[ListedPage]
 
@@ -172,14 +174,16 @@ class SearchResult:
 
 @dataclass(frozen=True)
 class ListedTask:
-    """One open task, and the page it is on."""
+    """One open task, and the page it is on. Its key names it in the list."""
 
+    key: str
     page: PageId
     note: NoteId
     text: str
     deadline: str
     heading: str
     day: str
+    is_pinned: bool
 
 
 @dataclass(frozen=True)
@@ -203,6 +207,13 @@ class Asked:
     """A question about several pages is asked. Its answer will be the page with this name."""
 
     id: PageId
+
+
+@dataclass(frozen=True)
+class Arranged:
+    """Something in this list of the home page was moved, pinned or let go."""
+
+    list: HomeList
 
 
 @dataclass(frozen=True)

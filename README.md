@@ -80,6 +80,9 @@ wins over a `.env` file, so the window alone is enough.
 Choose the app and your microphone in the sentence, then press **Start**. Open tasks from every
 call sit on this page. Search finds the sentence, not the names of JSON fields.
 
+Drag a task or an earlier note by its six dots to put it where you want it. Its pin keeps it at the top: pinned
+ones stay above the rest, and what is new appears right below them. Work and Personal each keep their own order.
+
 While you talk, tasks, decisions and open questions appear, and **Conversation** shows every line
 with the important words marked. **Mark** keeps the last line as your note. Type anywhere to add
 one. **All notes** looks something up without ending the call. Click the app's name at the bottom

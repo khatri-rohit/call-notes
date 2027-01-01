@@ -17,6 +17,7 @@ export function startDrag(
     items,
     zones,
     label,
+    canDrop = () => true,
     onStart,
     onEnd,
     onDrop,
@@ -25,6 +26,8 @@ export function startDrag(
     items: string;
     zones?: string;
     label: string;
+    /** Whether it may go there. No line is shown where it may not. */
+    canDrop?: (drop: Drop) => boolean;
     onStart?: () => void;
     onEnd?: () => void;
     onDrop: (drop: Drop) => void;
@@ -53,7 +56,8 @@ export function startDrag(
     const zone = zones ? below?.closest<HTMLElement>(zones) : null;
     if (item) {
       const { top, height } = item.getBoundingClientRect();
-      mark({ element: item, side: at.y > top + height / 2 ? "after" : "before" });
+      const next: Drop = { element: item, side: at.y > top + height / 2 ? "after" : "before" };
+      mark(canDrop(next) ? next : null);
     } else mark(zone ? { element: zone, side: "inside" } : null);
   };
 

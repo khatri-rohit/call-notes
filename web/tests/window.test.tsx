@@ -53,6 +53,16 @@ const task = (id: string, words: string): NoteView => ({
   },
   quotes: [{ at: 1, speaker: "Me", text: "send it" }],
 });
+const listedTask = (page: string, words: string, heading = words, is_pinned = false) => ({
+  key: `${page} i1`,
+  page,
+  note: "i1",
+  text: words,
+  deadline: "",
+  heading,
+  day: "",
+  is_pinned,
+});
 const FLOW: DiagramBlock = {
   id: "b1",
   kind: "diagram",
@@ -131,7 +141,9 @@ beforeEach(() => {
     settings_page: () => SETTINGS,
     save_settings: () => ({ applied: "now", settings: SETTINGS }),
     start_page: () => START,
-    pages: () => ({ pages: [{ id: "c1", day: "Today", heading: "Launch", about: "" }] }),
+    pages: () => ({
+      pages: [{ id: "c1", day: "Today", heading: "Launch", about: "", is_pinned: false }],
+    }),
     open_tasks: () => ({ mine: [], theirs: [], older: 0 }),
     open: () => ({ page: makePage() }),
     work: () => ({ work: [] }),
@@ -166,7 +178,7 @@ async function openStart() {
 async function openPage(page = makePage()) {
   answers.open = () => ({ page });
   await openStart();
-  fireEvent.click(button(/Launch/));
+  fireEvent.click(button(/^Today.*Launch/));
   await screen.findByRole("button", { name: "Delete" });
 }
 async function openCall(page = makePage({ is_live: true })) {
@@ -527,9 +539,7 @@ test("the keyboard moves between notes, ticks and explains them, and undoes", as
 
 test("switching to Personal shows its own list, and nothing of Work", async () => {
   answers.open_tasks = () => ({
-    mine: [
-      { page: "c1", note: "i1", text: "Send it", deadline: "", heading: "Launch", day: "" },
-    ],
+    mine: [listedTask("c1", "Send it", "Launch")],
     theirs: [],
     older: 0,
   });
@@ -538,7 +548,7 @@ test("switching to Personal shows its own list, and nothing of Work", async () =
   answers.switch_mode = () => ({ mode: "personal" });
   answers.pages = () => ({ pages: [] });
   answers.open_tasks = () => ({
-    mine: [{ page: "p1", note: "i1", text: "Rust", deadline: "", heading: "Rust", day: "" }],
+    mine: [listedTask("p1", "Rust")],
     theirs: [],
     older: 0,
   });
@@ -549,6 +559,84 @@ test("switching to Personal shows its own list, and nothing of Work", async () =
   expect(screen.queryByText("Send it")).toBeNull();
   expect(screen.queryByText("Launch")).toBeNull();
   expect(button("Personal").getAttribute("aria-pressed")).toBe("true");
+});
+
+/** Four things to learn, of which the first two are pinned. */
+async function openToLearn() {
+  answers.current_mode = () => ({ mode: "personal" });
+  answers.open_tasks = () => ({
+    mine: [
+      listedTask("p1", "Evals", "", true),
+      listedTask("p2", "Chunking", "", true),
+      listedTask("p3", "Python"),
+      listedTask("p4", "Cloud"),
+    ],
+    theirs: [],
+    older: 0,
+  });
+  await openStart();
+  await screen.findByText("Cloud");
+}
+
+/** Drag a row by its dots, and let go over the upper half of another one. */
+function dragAbove(words: string, target: string) {
+  const row = screen.getByText(target).closest<HTMLElement>("[data-key]")!;
+  row.getBoundingClientRect = () => new DOMRect(0, 100, 500, 40);
+  document.elementFromPoint = () => row;
+  point(button(`Move ${words}`), "pointerDown", 10, 10);
+  point(document.body, "pointerMove", 10, 105);
+  const isOffered = row.dataset.drop === "before";
+  point(document.body, "pointerUp", 10, 105);
+  return isOffered;
+}
+
+test("a row on the home page is dragged, and never across the line below the pins", async () => {
+  await openToLearn();
+  expect(dragAbove("Cloud", "Evals")).toBe(false);
+  expect(dragAbove("Cloud", "Chunking")).toBe(false);
+  expect(dragAbove("Evals", "Cloud")).toBe(false);
+  expect(asked("move_at_home")).toEqual([]);
+  expect(dragAbove("Cloud", "Python")).toBe(true);
+  expect(dragAbove("Chunking", "Evals")).toBe(true);
+  await waitFor(() =>
+    expect(asked("move_at_home")).toEqual([
+      ["mine", "p4 i1", "p3 i1"],
+      ["mine", "p2 i1", "p1 i1"],
+    ]),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(asked("undo_at_home")).toHaveLength(1));
+});
+
+test("a row on the home page is moved with the keyboard, and pinned", async () => {
+  await openToLearn();
+  fireEvent.keyDown(button("Move Python"), { key: "ArrowUp" }); // the pins are above it
+  fireEvent.keyDown(button("Move Chunking"), { key: "ArrowDown" });
+  fireEvent.keyDown(button("Move Python"), { key: "ArrowDown" });
+  await waitFor(() => expect(asked("move_at_home")).toEqual([["mine", "p3 i1", null]]));
+  expect(button("Pin Evals").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("Pin Evals"));
+  fireEvent.click(button("Pin Cloud"));
+  await waitFor(() =>
+    expect(asked("pin_at_home")).toEqual([
+      ["mine", "p1 i1", false],
+      ["mine", "p4 i1", true],
+    ]),
+  );
+  expect(asked("open")).toEqual([]); // pressing these never opens the page
+});
+
+test("earlier notes can be arranged too, but not what a search found", async () => {
+  await openStart();
+  fireEvent.click(button("Pin Launch"));
+  await waitFor(() => expect(asked("pin_at_home")).toEqual([["pages", "c1", true]]));
+  answers.search = () => ({
+    hits: [],
+    pages: [{ id: "c1", day: "", heading: "Launch", about: "", is_pinned: false }],
+  });
+  const field = screen.getByRole("searchbox", { name: "Find in earlier notes" });
+  fireEvent.change(field, { target: { value: "lau" } });
+  expect(screen.queryByRole("button", { name: "Pin Launch" })).toBeNull();
 });
 
 test("a topic is added once, and stays in the field if that fails", async () => {
@@ -617,8 +705,8 @@ async function openTwo() {
   const second = makePage({ id: "c2", title: "Hiring", heading: "Hiring" });
   answers.pages = () => ({
     pages: [
-      { id: "c1", day: "Today", heading: "Launch", about: "" },
-      { id: "c2", day: "Today", heading: "Hiring", about: "" },
+      { id: "c1", day: "Today", heading: "Launch", about: "", is_pinned: false },
+      { id: "c2", day: "Today", heading: "Hiring", about: "", is_pinned: false },
     ],
   });
   answers.open = (id) => ({ page: id === "c2" ? second : makePage() });

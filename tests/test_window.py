@@ -436,6 +436,38 @@ def test_open_tasks_come_from_the_pages(api: Api) -> None:
     assert api.open_tasks()["mine"] == []
 
 
+def test_home_lists_are_moved_and_pinned_in_their_own_mode(api: Api) -> None:
+    """The other mode has its own order, and a search keeps its own."""
+    for number in ("01", "02"):
+        page = Page(
+            PageId(f"2026-12-{number}_101500"),
+            f"Page {number}",
+            notes=(Note(NoteId("i1"), Task(f"Task {number}", ME)),),
+        )
+        api._store.save(page)
+
+    def tasks() -> list[str]:
+        """The tasks from top to bottom, with a star for a pin."""
+        shown = api.open_tasks(True)["mine"]
+        return [task["text"] + ("*" if task["is_pinned"] else "") for task in shown]
+
+    before = tasks()
+    assert before[:2] == ["Task 02", "Task 01"]
+    key = api.open_tasks(True)["mine"][1]["key"]
+    assert api.pin_at_home("mine", key, True) == {"list": "mine"}
+    assert tasks()[0] == "Task 01*"
+    assert api.undo_at_home() == {}
+    assert tasks() == before
+    oldest = api.pages()["pages"][-1]["id"]
+    api.pin_at_home("pages", oldest, True)
+    assert api.pages()["pages"][0]["id"] == oldest
+    assert [page["heading"] for page in api.pages("page")["pages"]] == ["Page 02", "Page 01"]
+    for wrong in (("nowhere", key, True), ("mine", "gone", True), ("mine", key, "yes")):
+        assert "error" in api.pin_at_home(*wrong)
+    api.switch_mode("personal")
+    assert "error" in api.undo_at_home()
+
+
 def test_stopped_request_changes_nothing(
     api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
 ) -> None:
