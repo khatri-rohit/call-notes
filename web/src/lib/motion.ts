@@ -5,7 +5,7 @@ const TRAVEL_MS = 420;
 /** Draw the yellow over marked words, from left to right. */
 export function swipe(mark: Element) {
   if (calm()) return;
-  mark.animate([{ backgroundSize: "0% 92%" }, { backgroundSize: "100% 92%" }], {
+  mark.animate([{ backgroundSize: "0% 100%" }, { backgroundSize: "100% 100%" }], {
     duration: Math.min(900, 260 + (mark.textContent ?? "").length * 9),
     easing: "ease-out",
     fill: "backwards",
