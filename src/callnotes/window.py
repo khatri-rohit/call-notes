@@ -1,4 +1,4 @@
-"""The window. The web page in ui/ calls the methods of Api, and gets events back.
+"""The window. The React page in web/ calls the methods of Api, and gets events back.
 
 Everything about recording runs on one thread, because Windows ties audio devices to it.
 """
@@ -26,6 +26,7 @@ from callnotes import (
     choices,
     clipboard,
     edit,
+    home,
     live,
     log,
     pipeline,
@@ -46,6 +47,7 @@ from callnotes.config import (
 )
 from callnotes.contract import (
     AnyPage,
+    Arranged,
     Asked,
     AskedEvent,
     AskFailedEvent,
@@ -82,7 +84,7 @@ from callnotes.contract import (
     to_data,
 )
 from callnotes.improver import Improver
-from callnotes.models import BlockId, CallNotesError, Mode, NoteId, Page, PageId
+from callnotes.models import BlockId, CallNotesError, Mode, NoteId, Page, PageId, Speaker
 from callnotes.pipeline import Stage, SummarizingPart, Transcribed
 from callnotes.session import Idle, InCall, Picked, Speech, add_spoken, describe
 from callnotes.storage import NAME_FORMAT, call_info
@@ -258,9 +260,10 @@ class Api:
 
     @_safe
     def pages(self, search: object = "") -> Pages:
-        """List earlier pages, newest first."""
-        found = self._store.list(_text(search))
-        return Pages(list_view(found, datetime.now().date()))
+        """List earlier pages in the user's order. What a search finds is newest first."""
+        words = _text(search)
+        saved = None if words.strip() else home.load(self._settings)[home.HomeList.PAGES]
+        return Pages(list_view(self._store.list(words), datetime.now().date(), saved))
 
     @_safe
     def search(self, text: object = "") -> SearchResult:
@@ -276,7 +279,30 @@ class Api:
         """Tasks that are not done, from every page. What you want to learn does not get old,
         so none of it is hidden."""
         shows_all = _flag(older) or self.mode is Mode.PERSONAL
-        return tasks_view(self._store.open_tasks(), datetime.now().date(), older=shows_all)
+        return tasks_view(
+            self._store.open_tasks(),
+            datetime.now().date(),
+            home.load(self._settings),
+            older=shows_all,
+        )
+
+    @_safe
+    def move_at_home(self, name: object, key: object, before: object = None) -> Arranged:
+        """Put something in a list of the home page before another one, or at the end."""
+        moved, next_key = _text(key), None if before is None else _text(before)
+        return self._arrange(name, lambda shown: home.move(shown, moved, next_key))
+
+    @_safe
+    def pin_at_home(self, name: object, key: object, is_pinned: object) -> Arranged:
+        """Keep something at the top of a list of the home page, or no longer."""
+        pinned, wanted = _text(key), _flag(is_pinned)
+        return self._arrange(name, lambda shown: home.pin(shown, pinned, wanted))
+
+    @_safe
+    def undo_at_home(self) -> Done:
+        """Take back the last move or pin on the home page."""
+        home.undo(self._settings)
+        return Done()
 
     @_safe
     def add_topic(self, topic: object) -> Done:
@@ -1053,6 +1079,24 @@ class Api:
         """Describe a page and whether its notes are being improved."""
         info, is_improving = self._store.info(page), self._improver.is_running(page)
         return PageAnswer(self._view(info, is_improving=is_improving))
+
+    def _arrange(
+        self, name: object, edit: Callable[[home.Arrangement], home.Arrangement]
+    ) -> Arranged:
+        """Change the order of a list. Older tasks count as well, also while they are hidden."""
+        try:
+            wanted = home.HomeList(_text(name))
+        except ValueError as e:
+            raise CallNotesError("There is no such list.") from e
+        keys: list[str]
+        if wanted is home.HomeList.PAGES:
+            keys = [info.id for info in self._store.list()]
+        else:
+            owner = Speaker.ME if wanted is home.HomeList.MINE else Speaker.THEM
+            tasks = self._store.open_tasks()
+            keys = [home.task_key(task) for task in tasks if task.owner is owner]
+        home.change(self._settings, wanted, keys, edit)
+        return Arranged(wanted)
 
     def _change(self, page: PageId, change: Callable[[Page], Page]) -> PageAnswer:
         """Change a page, also during its call, and describe it."""

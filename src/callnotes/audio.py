@@ -1,6 +1,7 @@
 """Record both sides of a call to disk, in step with each other.
 
-Each side is a Track with its own file. What a Track listens to is a source.
+Each side is a Track with its own file. What a Track listens to is a source. This only writes
+files. Whatever wants the sound during a call reads them, so nothing can slow a recording down.
 """
 
 import queue

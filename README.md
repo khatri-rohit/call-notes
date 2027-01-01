@@ -80,6 +80,9 @@ wins over a `.env` file, so the window alone is enough.
 Choose the app and your microphone in the sentence, then press **Start**. Open tasks from every
 call sit on this page. Search finds the sentence, not the names of JSON fields.
 
+Drag a task or an earlier note by its six dots to put it where you want it. Its pin keeps it at the top: pinned
+ones stay above the rest, and what is new appears right below them. Work and Personal each keep their own order.
+
 While you talk, tasks, decisions and open questions appear, and **Conversation** shows every line
 with the important words marked. **Mark** keeps the last line as your note. Type anywhere to add
 one. **All notes** looks something up without ending the call. Click the app's name at the bottom
@@ -364,76 +367,10 @@ and run `uv run callnotes process`.
 | Names or terms are misheard             | Add them to `VOCABULARY`                                                                                 |
 | The wrong language is detected          | Set `LANGUAGE`, for example `en` or `hi`                                                                 |
 
-## How it works
+## Change or publish it
 
-```
-microphone ──────────> me.wav ───┐
-                                 ├─> Whisper ─> transcript.txt ─> LLM ─> notes.html
-speakers (loopback) ─> them.wav ─┘   (Docker)                           notes.md
-```
-
-1. **Record.** Windows can hand out a copy of what one app or one speaker is playing, called
-   loopback. That is "Them"; the microphone is "Me". Two files means we always know which side spoke.
-2. **Transcribe.** Each file goes to Whisper in pieces of up to 5 minutes. The words that
-   come back are joined into lines, and both sides are merged by time.
-3. **Make notes.** A language model gets the lines and returns tasks, decisions, questions and
-   points, each with the exact words that prove it. The app looks those words up in the
-   transcript, and never shows words that are not there. A long call is sent in parts.
-
-The recorder runs on Windows because containers cannot hear Windows audio. The recording is
-saved before anything else happens, so a later failure never costs you the call.
-
-### The code
-
-Read the files in `src/callnotes` in this order. Each one only uses those above it.
-
-| File               | Job                                                                 |
-| ------------------ | ------------------------------------------------------------------- |
-| `models.py`        | The data: `Utterance` (a spoken line), `Note`, `Quote`, `Page`      |
-| `config.py`        | Reads and checks the settings                                       |
-| `wav.py`           | The one audio format used everywhere                                |
-| `storage.py`       | Where files live: `Call` is one call's folder, and safe writes      |
-| `apps.py`          | Finds running apps, and which of their processes makes sound        |
-| `loopback.py`      | Records one app, through Windows                                    |
-| `sources.py`       | What can be recorded: a microphone, a speaker or one app            |
-| `audio.py`         | Records: `Track` is one side, `Recorder` is both                    |
-| `transcription.py` | Recordings to timed lines of text                                   |
-| `llm.py`           | Sends a request to the language model, and reads its JSON           |
-| `edit.py`          | What you can change on a page yourself                              |
-| `update.py`        | Notes so far and new lines to better notes, including the prompt    |
-| `recycle.py`       | Moves a folder to the Windows recycle bin                           |
-| `codec.py`         | Turns a page into JSON and back                                     |
-| `report.py`        | A page to Markdown, and its opening sentence                        |
-| `store.py`         | Saves, finds and undoes pages. Reads calls from older versions      |
-| `review.py`        | A second look at notes: corrects opposites, shortens the live list  |
-| `samples.py`       | Made-up calls that `check-model` uses                               |
-| `page.py`          | A page to the web page, using `page.html`                           |
-| `clipboard.py`     | Copies text                                                         |
-| `ask.py`           | A request to a table, diagram, chart or text, including the prompts |
-| `services.py`      | Starts Whisper, checks the summary provider                         |
-| `checks.py`        | Tests a language model with a made-up call                          |
-| `pipeline.py`      | All steps after a recording, without printing                       |
-| `live.py`          | Follows a growing recording: lines and notes during the call        |
-| `choices.py`       | Which app and devices the window chooses, and why                   |
-| `session.py`       | Whether a call is running, and what is possible then                |
-| `view.py`          | Pages as plain data for the window                                  |
-| `improver.py`      | Runs the full pass of a finished call, one at a time                |
-| `window.py`, `ui/` | What the window can ask for, and the window's page                  |
-| `desktop.py`       | The window itself, its icon, the shortcut and the watch for calls   |
-| `shortcut.py`      | Puts the app on the desktop and in the Start menu                   |
-| `offer.py`         | The small window that offers to take notes when a call begins       |
-| `cli.py`           | The commands, and everything printed on screen                      |
-
-### Check your changes
-
-```
-uv run ruff format
-uv run ruff check
-uv run mypy
-uv run pytest
-```
-
-`ruff check` also fails when a public function has no description.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the checks, and [docs/deployment.md](docs/deployment.md) says how a change
+reaches users.
 
 ## Uninstall
 

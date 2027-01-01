@@ -86,7 +86,8 @@ export type Finished = { id: PageId; heading: string; text: string; isProblem: b
 
 export type Toast = {
   text: string;
-  /** Offer to undo the last change of this page. */ undo: PageId | null;
+  /** Offer to undo the last change of this page, or of the home page. */
+  undo: { page: PageId } | "home" | null;
 };
 
 /** The call that is recorded, also while another page is open. */
@@ -129,6 +130,8 @@ export type State = {
   pages: ListedPage[];
   hits: Hit[];
   tasks: OpenTasks;
+  /** Whether tasks from long ago are shown too. */
+  hasOlderTasks: boolean;
   call: Call | null;
   toast: Toast;
 };
@@ -150,6 +153,7 @@ export const INITIAL: State = {
   pages: [],
   hits: [],
   tasks: { mine: [], theirs: [], older: 0 },
+  hasOlderTasks: false,
   call: null,
   toast: { text: "", undo: null },
 };

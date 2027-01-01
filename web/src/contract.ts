@@ -51,7 +51,7 @@ export type StartPage = {
   is_cloud: boolean;
 };
 
-/** The list of pages, newest first. */
+/** The list of pages: pins, and then the newest first, unless the user moved them. */
 export type Pages = {
   pages: Array<ListedPage>;
 };
@@ -62,6 +62,7 @@ export type ListedPage = {
   day: string;
   heading: string;
   about: string;
+  is_pinned: boolean;
 };
 
 /** What a search found, and the pages it was found on. */
@@ -84,17 +85,26 @@ export type OpenTasks = {
   older: number;
 };
 
-/** One open task, and the page it is on. */
+/** One open task, and the page it is on. Its key names it in the list. */
 export type ListedTask = {
+  key: string;
   page: PageId;
   note: NoteId;
   text: string;
   deadline: string;
   heading: string;
   day: string;
+  is_pinned: boolean;
 };
 
 export type NoteId = string;
+
+/** Something in this list of the home page was moved, pinned or let go. */
+export type Arranged = {
+  list: HomeList;
+};
+
+export type HomeList = "mine" | "theirs" | "pages";
 
 /** It worked, and there is nothing more to say. */
 export type Done = Record<string, never>;
@@ -434,6 +444,9 @@ export type Answers = {
   pages: Pages;
   search: SearchResult;
   open_tasks: OpenTasks;
+  move_at_home: Arranged;
+  pin_at_home: Arranged;
+  undo_at_home: Done;
   add_topic: Done;
   start_call: Done;
   call_state: InCallState | NoCallState;

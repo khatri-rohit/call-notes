@@ -7,6 +7,7 @@ import {
   listen,
   releaseKeys,
 } from "./actions/line";
+import { undoAtHome } from "./actions/home";
 import { stepBlock, stepNote } from "./actions/move";
 import {
   changePage,
@@ -99,6 +100,10 @@ function onShortcut(event: KeyboardEvent) {
       showConversation(event.key === "2");
       return true;
     case "z":
+      if (current().view?.kind === "start" && !isTyping) {
+        void undoAtHome();
+        return true;
+      }
       if (!page || page.is_live || isTyping) return false;
       void changePage(event.shiftKey ? "redo" : "undo");
       return true;

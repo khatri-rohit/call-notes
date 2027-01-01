@@ -28,7 +28,7 @@ export async function moveNote(
   if (!section || (at >= 0 && (before === id || before === next))) return; // it is there
   if (!(await changePage("move_note", id, heading, before))) return;
   updatePage(() => ({ reached: id }));
-  if (at < 0) notify(`Moved to ${heading}`, 5000, page.id);
+  if (at < 0) notify(`Moved to ${heading}`, 5000, { page: page.id });
 }
 
 /** Move a note one place up or down, also into the section before or after. */

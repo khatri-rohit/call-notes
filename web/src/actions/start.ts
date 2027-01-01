@@ -16,13 +16,20 @@ export async function loadPages() {
   if (found) update({ pages: found.pages });
 }
 
-export async function loadTasks(withOlder = false) {
-  const tasks = await ask("open_tasks", withOlder);
+export async function loadTasks() {
+  const tasks = await ask("open_tasks", current().hasOlderTasks);
   if (tasks) update({ tasks });
+}
+
+/** Show tasks from long ago too, until the home page is opened anew. */
+export async function showOlderTasks() {
+  update({ hasOlderTasks: true });
+  await loadTasks();
 }
 
 /** Show the start page: at once with what is known, or else when Python has answered. */
 export async function openStart(isBack = false, scroll = 0) {
+  update({ hasOlderTasks: false });
   const loading = Promise.all([loadStart(), loadPages(), loadTasks()]);
   if (!current().start) await loading;
   go({ kind: "start" }, { isBack, scroll });

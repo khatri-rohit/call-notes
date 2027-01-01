@@ -1,10 +1,9 @@
-import type { PageId } from "./contract";
-import { current, update } from "./state";
+import { current, update, type Toast } from "./state";
 
 let timer: ReturnType<typeof setTimeout>;
 
 /** Show a short message, which goes away by itself. */
-export function notify(text: string, milliseconds = 2800, undo: PageId | null = null) {
+export function notify(text: string, milliseconds = 2800, undo: Toast["undo"] = null) {
   update({ toast: { text, undo } });
   clearTimeout(timer);
   timer = setTimeout(hideToast, milliseconds);

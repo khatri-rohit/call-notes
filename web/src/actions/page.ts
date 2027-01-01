@@ -90,7 +90,8 @@ async function changePageOf(id: PageId, change: PageChange, ...args: unknown[]) 
     return false;
   }
   // Its Undo would take back this change, and not the one that the message is about.
-  if (current().toast.undo === id) hideToast();
+  const { undo } = current().toast;
+  if (undo && undo !== "home" && undo.page === id) hideToast();
   const answer = await ask(change, id, ...args);
   if (!answer) return false;
   updatePage(({ selection, draft }) => {
@@ -108,7 +109,10 @@ async function changePageOf(id: PageId, change: PageChange, ...args: unknown[]) 
 }
 
 /** Say that something was removed, and offer it back. */
-export const sayRemoved = () => notify("Removed", 6000, openPage()?.page.id);
+export function sayRemoved() {
+  const page = openPage()?.page.id;
+  notify("Removed", 6000, page ? { page } : null);
+}
 
 export async function removeNote(id: NoteId) {
   if (await changePage("remove_note", id)) sayRemoved();

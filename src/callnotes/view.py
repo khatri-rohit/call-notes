@@ -20,6 +20,7 @@ from callnotes.contract import (
     OpenTasks,
     OtherPage,
 )
+from callnotes.home import Arrangement, Home, HomeList, sort, task_key
 from callnotes.models import Found, Lines, OpenTask, Page, Speaker
 from callnotes.storage import NAME_FORMAT, STAMP_LENGTH, Call, seconds_saved
 from callnotes.store import Kind, PageInfo, Store
@@ -115,26 +116,36 @@ def unheard(page: Page, lines: Lines) -> str:
 TASK_DAYS = 14  # older open tasks hide behind "Show older"
 
 
-def tasks_view(tasks: Sequence[OpenTask], today: date, *, older: bool) -> OpenTasks:
-    """Describe open tasks for the start page, yours first."""
-    mine: list[ListedTask] = []
-    theirs: list[ListedTask] = []
-    hidden = 0
-    for task in tasks:
+def tasks_view(tasks: Sequence[OpenTask], today: date, home: Home, *, older: bool) -> OpenTasks:
+    """Describe open tasks for the start page, in the user's order. A pinned one never hides."""
+
+    def is_old(task: OpenTask) -> bool:
+        """Whether a task is from long ago."""
         made = _made(task.page)
-        if made and (today - made.date()).days >= TASK_DAYS and not older:
-            hidden += 1
-            continue
-        listed = ListedTask(
-            task.page,
-            task.note,
-            task.text,
-            task.deadline,
-            task.heading,
-            day(task.page, today),
-        )
-        (mine if task.owner is Speaker.ME else theirs).append(listed)
-    return OpenTasks(mine, theirs, hidden)
+        return made is not None and (today - made.date()).days >= TASK_DAYS
+
+    shown: dict[HomeList, list[ListedTask]] = {}
+    hidden = 0
+    for name, owner in ((HomeList.MINE, Speaker.ME), (HomeList.THEIRS, Speaker.THEM)):
+        own = [task for task in tasks if task.owner is owner]
+        shown[name] = []
+        for task, is_pinned in sort(own, task_key, home[name]):
+            if is_old(task) and not older and not is_pinned:
+                hidden += 1
+                continue
+            shown[name].append(
+                ListedTask(
+                    task_key(task),
+                    task.page,
+                    task.note,
+                    task.text,
+                    task.deadline,
+                    task.heading,
+                    day(task.page, today),
+                    is_pinned,
+                )
+            )
+    return OpenTasks(shown[HomeList.MINE], shown[HomeList.THEIRS], hidden)
 
 
 def hits_view(hits: Sequence[Found], today: date) -> list[Hit]:
@@ -142,11 +153,13 @@ def hits_view(hits: Sequence[Found], today: date) -> list[Hit]:
     return [Hit(hit.page, hit.text, day(hit.page, today)) for hit in hits]
 
 
-def list_view(pages: Sequence[PageInfo], today: date) -> list[ListedPage]:
-    """Describe the list of earlier pages."""
+def list_view(
+    pages: Sequence[PageInfo], today: date, saved: Arrangement | None = None
+) -> list[ListedPage]:
+    """Describe the list of earlier pages, in the user's order if it is given."""
     return [
-        ListedPage(info.id, day(info.id, today), _short_heading(info), about(info))
-        for info in pages
+        ListedPage(info.id, day(info.id, today), _short_heading(info), about(info), is_pinned)
+        for info, is_pinned in sort(pages, lambda info: info.id, saved or Arrangement())
     ]
 
 

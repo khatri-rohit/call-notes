@@ -1,4 +1,4 @@
-/* The look, see docs/design.md: grouped cards as on iOS. Blue is what can be pressed or is
+/* The look: grouped cards as on iOS. Blue is what can be pressed or is
    chosen. Yellow is the highlighter, and means "look here". What people said is in a serif, and
    what the app wrote is not.
    The old window has a style sheet of its own, in src/callnotes/ui. */
@@ -512,6 +512,36 @@ i.tick {
 .tools .why[aria-expanded="true"] {
   opacity: 1;
 }
+.pin {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.pin svg {
+  fill: none;
+  stroke: var(--soft);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.55;
+  transition:
+    opacity 0.2s,
+    fill 0.2s;
+}
+.pin:hover {
+  background: var(--fill);
+}
+.pin:hover svg,
+.pin:focus-visible svg {
+  opacity: 1;
+}
+.pin[aria-pressed="true"] svg {
+  fill: var(--tint-ink);
+  stroke: var(--tint-ink);
+  opacity: 1;
+}
 .handle {
   grid-column: 2;
   grid-row: 1 / span 2;
@@ -916,39 +946,45 @@ th.new {
 .hits {
   margin: 0 0 20px;
 }
-.past li button,
-.hits li button {
+.past li {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.past li > button,
+.hits li > button {
   display: grid;
   gap: 16px;
   width: 100%;
   text-align: left;
   padding: 13px 16px;
 }
-.past li button {
+.past li > button {
   grid-template-columns: 6.6em minmax(0, 1fr) minmax(0, 1.4fr);
 }
-.hits li button {
+.hits li > button {
   grid-template-columns: 6.6em minmax(0, 1fr);
+}
+.past .tools {
+  flex: none;
+  margin: 0 8px 0 0;
 }
 .past li + li,
 .hits li + li {
   border-top: 1px solid var(--hair);
 }
-.past li button:hover,
-.hits li button:hover {
+/* The whole row lights up, and not only the part that opens it. */
+.past li:has(> button:hover),
+.hits li:has(> button:hover) {
   background: var(--fill);
 }
-.past li:first-child button,
-.hits li:first-child button {
-  border-radius: var(--round) var(--round) 0 0;
+:is(.past, .hits) li:first-child {
+  border-top-left-radius: var(--round);
+  border-top-right-radius: var(--round);
 }
-.past li:last-child button,
-.hits li:last-child button {
-  border-radius: 0 0 var(--round) var(--round);
-}
-.past li:only-child button,
-.hits li:only-child button {
-  border-radius: var(--round);
+:is(.past, .hits) li:last-child {
+  border-bottom-left-radius: var(--round);
+  border-bottom-right-radius: var(--round);
 }
 .past b {
   font-weight: 600;
@@ -1392,15 +1428,15 @@ body:has(#line .panel) #toast {
   .sw {
     padding-left: 70px;
   }
-  .past li button {
+  .past li > button {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 14px;
   }
-  .past li button span:first-child {
+  .past li > button span:first-child {
     grid-column: 2;
     grid-row: 1;
   }
-  .past li button > span:last-child {
+  .past li > button > span:last-child {
     grid-column: 1/-1;
   }
 }

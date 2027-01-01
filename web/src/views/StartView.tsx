@@ -3,14 +3,15 @@ import { followCall, startCall } from "../actions/call";
 import {
   addTopic,
   loadStart,
-  loadTasks,
   openPageById,
   search,
+  showOlderTasks,
   tickTask,
 } from "../actions/start";
 import { Marked } from "../components/Marked";
+import { RowTools } from "../components/RowTools";
 import { StartSentence } from "../components/StartSentence";
-import type { ListedTask, StartPage } from "../contract";
+import type { HomeList, ListedTask, StartPage } from "../contract";
 import { markWords } from "../lib/utils";
 import { useAppState } from "../state";
 
@@ -81,10 +82,10 @@ function Tasks() {
   const { mine, theirs, older } = useAppState().tasks;
   return (
     <div id="owed">
-      <TaskList title="For you" tasks={mine} />
-      <TaskList title={`Waiting for others ${theirs.length}`} tasks={theirs} />
+      <TaskList list="mine" title="For you" tasks={mine} />
+      <TaskList list="theirs" title={`Waiting for others ${theirs.length}`} tasks={theirs} />
       {older > 0 && (
-        <button className="quiet" onClick={() => void loadTasks(true)}>
+        <button className="quiet" onClick={() => void showOlderTasks()}>
           Show older
         </button>
       )}
@@ -102,9 +103,9 @@ function ToLearn() {
   return (
     <div id="owed">
       <h2>To learn</h2>
-      <ul className="owed">
+      <ul className="owed" data-list="mine">
         {mine.map((task) => (
-          <li className="it" key={`${task.page} ${task.note}`}>
+          <li className="it" key={task.key} data-key={task.key}>
             <button
               role="checkbox"
               aria-checked="false"
@@ -116,6 +117,7 @@ function ToLearn() {
               {task.deadline && <span className="when">{task.deadline} </span>}
               {task.heading !== task.text && <span className="soft">{task.heading}</span>}
             </button>
+            <RowTools list="mine" rows={mine} row={task} label={task.text} />
           </li>
         ))}
         <li>
@@ -134,14 +136,22 @@ function ToLearn() {
   );
 }
 
-function TaskList({ title, tasks }: { title: string; tasks: ListedTask[] }) {
+function TaskList({
+  list,
+  title,
+  tasks,
+}: {
+  list: HomeList;
+  title: string;
+  tasks: ListedTask[];
+}) {
   if (!tasks.length) return null;
   return (
     <>
       <h2>{title}</h2>
-      <ul className="owed">
+      <ul className="owed" data-list={list}>
         {tasks.map((task) => (
-          <li className="it" key={`${task.page} ${task.note}`}>
+          <li className="it" key={task.key} data-key={task.key}>
             <button
               role="checkbox"
               aria-checked="false"
@@ -155,6 +165,7 @@ function TaskList({ title, tasks }: { title: string; tasks: ListedTask[] }) {
                 {task.heading}, {task.day}
               </span>
             </div>
+            <RowTools list={list} rows={tasks} row={task} label={task.text} />
           </li>
         ))}
       </ul>
@@ -164,6 +175,7 @@ function TaskList({ title, tasks }: { title: string; tasks: ListedTask[] }) {
 
 function Search() {
   const { search: words, hits, pages } = useAppState();
+  const rows = pages.map(({ id, is_pinned }) => ({ key: id, is_pinned }));
   return (
     <>
       <input
@@ -189,9 +201,9 @@ function Search() {
             </li>
           ))}
       </ul>
-      <ul className="past">
-        {pages.map((page) => (
-          <li key={page.id}>
+      <ul className="past" data-list="pages">
+        {pages.map((page, index) => (
+          <li key={page.id} data-key={page.id}>
             <button onClick={() => void openPageById(page.id)}>
               <span className="soft">{page.day}</span>
               <b>
@@ -199,6 +211,10 @@ function Search() {
               </b>
               <span className="soft">{page.about}</span>
             </button>
+            {/* What a search finds has an order of its own. */}
+            {!words && (
+              <RowTools list="pages" rows={rows} row={rows[index]} label={page.heading} />
+            )}
           </li>
         ))}
         {!pages.length && (

@@ -1,4 +1,7 @@
-"""Put text on the Windows clipboard."""
+"""Put text on the Windows clipboard.
+
+Windows is asked directly, because clip.exe leaves an invisible character at the start.
+"""
 
 import ctypes
 import time

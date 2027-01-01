@@ -1,4 +1,8 @@
-"""Turn recordings into timed lines of text, using the local Whisper server."""
+"""Turn recordings into timed lines of text, using the local Whisper server.
+
+VOCABULARY is never sent to Whisper: its hotwords made it hear those words in noise and repeat
+itself. Only the notes model gets them.
+"""
 
 from collections.abc import Callable, Iterable, Iterator
 from typing import TypedDict

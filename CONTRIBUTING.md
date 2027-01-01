@@ -1,7 +1,7 @@
 # Contributing
 
-The [architecture](docs/architecture.md) is agreed. If a decision is wrong, say so. Do not quietly
-build something else.
+The code is the only description of how the app works. Each module begins with what it does and why. Put a
+reason beside the code that it protects, and not into a document.
 
 ## Checks
 
@@ -46,18 +46,10 @@ These are useful and small:
 
 Open an issue for anything larger than a few files.
 
-## The window
-
-Python owns the API: the methods of `Api` in `window.py`, and the types in `contract.py`.
-`uv run python -m callnotes.typescript` writes them for the window.
-
-The window is React, in `web/`, and is built into `src/callnotes/web/`. `npm test` there uses it like a
-person does, with a pretend Python. Add a test for whatever you change.
+## The old window
 
 The window from before React is still in `src/callnotes/ui/`, and will be removed. It opens with:
 
 ```
-CALLNOTES_WINDOW=old uv run callnotes-app
+$env:CALLNOTES_WINDOW = "old"; uv run callnotes-app
 ```
-
-The two share `ui/style.css`.
