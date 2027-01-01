@@ -12,11 +12,15 @@ export type RunningWork = {
   heading: string;
   text: string;
   mode: Mode;
+  block: BlockId | null;
+  groups: Array<string>;
 };
 
 export type PageId = string;
 
 export type Mode = "work" | "personal";
+
+export type BlockId = string;
 
 /** Where the line floats in the window. */
 export type NotchPlace = {
@@ -187,8 +191,6 @@ export type TextBlock = {
   title: string;
   is_message: boolean;
 };
-
-export type BlockId = string;
 
 /** A table. Every row has as many cells as there are columns. */
 export type TableBlock = {
@@ -378,6 +380,7 @@ export type AskedEvent = {
   id: PageId;
   is_question: boolean;
   changed: BlockId | null;
+  notes: Array<NoteId>;
   page: NotesPage | OtherPage;
 };
 

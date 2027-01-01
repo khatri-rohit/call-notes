@@ -4,6 +4,7 @@ import { copyText, changePage, sayRemoved } from "../actions/page";
 import { openPageById } from "../actions/start";
 import { Editable } from "../components/Editable";
 import { Handle } from "../components/Handle";
+import { Updating } from "../components/Updating";
 import type { ChartBlock, NotesPage, TableBlock, TextBlock } from "../contract";
 import { startDrag } from "../lib/drag";
 import { amount, calm } from "../lib/utils";
@@ -18,11 +19,14 @@ const place = (index: number): CSSProperties & { "--i": number } => ({ "--i": in
 export function BlockView({
   page,
   block,
+  isLocked,
   chosen,
   changed,
 }: {
   page: NotesPage;
   block: Block;
+  /** Whether a request is changing it now. */
+  isLocked: boolean;
   chosen: Selection | null;
   changed: OpenPage["changed"];
 }) {
@@ -39,12 +43,14 @@ export function BlockView({
     return () => clearTimeout(timer);
   }, [isArriving]);
 
-  const classes = ["blk", chosen && "sel", isArriving && "in"];
+  const classes = ["blk", chosen && "sel", isArriving && "in", isLocked && "locked"];
   return (
     <div
       ref={box}
       className={classes.filter(Boolean).join(" ")}
       data-b={block.id}
+      aria-busy={isLocked}
+      inert={isLocked}
       tabIndex={0}
       aria-label={block.title || "Text"}
       onKeyDown={(event) => {
@@ -52,7 +58,8 @@ export function BlockView({
           event.currentTarget.click();
       }}
     >
-      {!page.is_live && (
+      {isLocked && <Updating />}
+      {!page.is_live && !isLocked && (
         <Handle
           label={block.title || "this text"}
           onStep={(step) => void stepBlock(page, block.id, step)}

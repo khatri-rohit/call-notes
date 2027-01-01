@@ -3,7 +3,15 @@ import type { Answers, Mode, NoteId, NotesPage, PageId } from "../contract";
 import { rememberNotes } from "../lib/motion";
 import { keepAtEnd, scrollToStart } from "../lib/scroll";
 import { ask } from "../python";
-import { current, findTab, openNotes, openPage, updatePage, type AnyPage } from "../state";
+import {
+  current,
+  findTab,
+  isLocked,
+  openNotes,
+  openPage,
+  updatePage,
+  type AnyPage,
+} from "../state";
 import { hideToast, notify } from "../toast";
 import { dropTab, go, lastStep, putTab } from "./go";
 import { shownNotes } from "./move";
@@ -72,7 +80,15 @@ export async function changePage(change: PageChange, ...args: unknown[]) {
   return id ? changePageOf(id, change, ...args) : false;
 }
 
+/** These put back the whole page, also the part that a request is changing. */
+const WHOLE_PAGE: PageChange[] = ["undo", "redo", "improve"];
+
 async function changePageOf(id: PageId, change: PageChange, ...args: unknown[]) {
+  const page = findTab(id)?.page;
+  if (WHOLE_PAGE.includes(change) && page?.state === "page" && isLocked(page)) {
+    notify("This note is being updated. Wait, or press Stop.");
+    return false;
+  }
   // Its Undo would take back this change, and not the one that the message is about.
   if (current().toast.undo === id) hideToast();
   const answer = await ask(change, id, ...args);

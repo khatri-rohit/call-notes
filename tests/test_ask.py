@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from callnotes import ask, edit, llm
 from callnotes.config import Settings, load_settings
@@ -17,13 +18,16 @@ from callnotes.models import (
     ChartPoint,
     DiagramBlock,
     Edge,
+    Mode,
     Node,
     NodeKind,
     Note,
+    NoteEdits,
     NoteId,
     Page,
     PageId,
     Point,
+    Question,
     Speaker,
     TableBlock,
     Task,
@@ -226,3 +230,139 @@ def test_long_call_fits_into_a_local_model(
     ask.ask(settings, PAGE, long, "sum up")
     ask.ask(replace(settings, summary_model="big-cloud"), PAGE, long, "sum up")
     assert len(sent[0]) < 5_000 < 30_000 < len(sent[1])
+
+
+LEARNED = Page(
+    PageId("p"),
+    mode=Mode.PERSONAL,
+    notes=(
+        Note(NoteId("i1"), Point("Cache: keeps results")),
+        Note(NoteId("i2"), Task("Try an index", Speaker.ME, "Friday")),
+        Note(NoteId("i3"), Question("Why is it slow?")),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("request_", "is_about_notes"),
+    [
+        ("Add this into learning: how joins work", True),
+        ("update key ideas, a cache can be stale", True),
+        ("Add a note about table joins to learning", True),
+        ("make the key ideas simpler", True),
+        ("mark the first one as learned", True),
+        ("Make a table of my key ideas", False),
+        ("Make a study plan to learn SQL basics in one week", False),
+        ("draw a flow chart of the key ideas", False),
+        ("write me a summary of the key points", False),
+        ("Explain the key ideas", False),
+        ("My idea is to update the website", False),
+        ("In my key ideas, correct the one about caches", True),
+        ("Lunch is on Thursday", False),
+    ],
+)
+def test_the_words_of_a_request_say_whether_notes_change(
+    request_: str, is_about_notes: bool
+) -> None:
+    """The app decides this, not the model. Naming a list is not enough to change it."""
+    assert ask.is_about_notes(request_) is is_about_notes
+
+
+def test_request_changes_the_notes_it_names(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What is wrong in a reply is left out, and a note keeps what the model did not change."""
+    reply = {
+        "add": [
+            {"kind": "task", "text": " Learn  joins "},
+            {"kind": "point", "text": "cache: KEEPS results"},
+            "no note",
+        ],
+        "change": [
+            {"id": "i2", "text": "Try two indexes", "done": True},
+            {"id": "i3", "kind": "point", "text": "Index: avoids reading every row"},
+            {"id": "i9", "text": "not there"},
+        ],
+        "remove": ["i1", "i8"],
+    }
+    sent = replies(monkeypatch, "no", reply)
+    personal = replace(settings, mode=Mode.PERSONAL)
+    edits = ask.ask(personal, LEARNED, [], "update my key ideas")
+    assert isinstance(edits, NoteEdits) and '"id": "i3"' in sent[0]
+    page = edit.edit_notes(LEARNED, edits)
+    assert [(note.id, note.content) for note in page.notes] == [
+        ("i2", Task("Try two indexes", Speaker.ME, "Friday", done=True)),
+        ("i3", Point("Index: avoids reading every row")),
+        ("i4", Task("Learn joins", Speaker.ME)),
+    ]
+    assert all(note.is_mine for note in page.notes)  # so "Improve again" keeps them
+
+
+def test_notes_only_change_in_personal_mode_and_with_a_good_reply(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Work stays as it was. Without a change the words go back to the line."""
+    nothing: dict[str, list[Any]] = {"add": [], "change": [], "remove": []}
+    replies(monkeypatch, {"type": "text", "text": "x"}, nothing, "no")
+    assert isinstance(ask.ask(settings, LEARNED, [], "add this to learning"), TextBlock)
+    with pytest.raises(CallNotesError, match="No note was changed"):
+        ask.ask(replace(settings, mode=Mode.PERSONAL), LEARNED, [], "add this to learning")
+
+
+def test_what_the_user_did_while_the_model_thinks_wins_over_a_request() -> None:
+    """A changed note stays as it is, and a removed one does not come back."""
+    first, second, third = LEARNED.notes
+    edits = NoteEdits(changed=((first, Point("new")), (second, Point("new"))), removed=(third,))
+    now = edit.rewrite(edit.remove_note(LEARNED, second.id), first.id, "mine")
+    assert [note.content for note in edit.edit_notes(now, edits).notes] == [Point("mine")]
+    with pytest.raises(CallNotesError, match="changed meanwhile"):
+        edit.edit_notes(edit.remove_note(now, third.id), edits)
+
+
+@pytest.mark.parametrize(
+    ("request_", "names"),
+    [
+        ("add this into learning", ["To learn"]),
+        ("update key ideas", ["Key ideas"]),
+        ("move the unclear one to key ideas", ["Still unclear", "Key ideas"]),
+        ("make my points shorter", ["To learn", "Still unclear", "Key ideas"]),
+        ("make a table of my key ideas", []),
+    ],
+)
+def test_the_window_learns_which_lists_a_request_can_change(
+    request_: str, names: list[str]
+) -> None:
+    """Only those are locked, so the rest of the page can still be changed."""
+    assert ask.lists_in_work(request_) == names
+
+
+@pytest.mark.parametrize(
+    ("reply", "title"),
+    [
+        ({"title": ' "SQL  joins basics." '}, "SQL joins basics"),
+        ({"title": "Untitled"}, "Signup"),
+        ({"title": None}, "Signup"),
+        ("no", "Signup"),
+        ("[1]", "Signup"),
+    ],
+)
+def test_title_comes_from_the_page_or_its_first_block(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, reply: Any, title: str
+) -> None:
+    """A bad reply must not cost the answer that it belongs to."""
+    sent = replies(monkeypatch, reply)
+    assert ask.suggest_title(settings, PAGE) == title
+    assert "Confirmed?" in sent[0]
+
+
+def test_no_title_when_the_model_is_away(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next request tries again."""
+
+    def fail(*_: Any, **_kw: Any) -> str:
+        """Be away."""
+        raise requests.ConnectionError
+
+    monkeypatch.setattr(llm, "ask", fail)
+    assert ask.suggest_title(settings, LEARNED) == ""

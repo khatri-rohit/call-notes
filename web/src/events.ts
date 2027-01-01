@@ -119,6 +119,8 @@ function showAnswer(event: EventOf<"asked">) {
   remember({ id, heading: page.heading, text: "Changed", isProblem: false });
   if (!isShown(id)) notify(`${page.heading} is ready`);
   if (line?.kind !== "asking") return refreshPage(page);
+  // A request changes either a block or notes.
+  if (!event.changed && isShown(id)) notify("Notes changed", 6000, id);
   const changed = event.changed ? { id: event.changed, old: line.target } : null;
   updatePage(
     ({ selection, draft }) => ({
@@ -130,6 +132,7 @@ function showAnswer(event: EventOf<"asked">) {
       isNews: !isShown(id),
       selection: line.target ? selection : null,
       changed,
+      fresh: new Set(event.notes),
     }),
     id,
   );

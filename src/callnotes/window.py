@@ -34,6 +34,7 @@ from callnotes import (
     session,
     sources,
 )
+from callnotes.ask import lists_in_work
 from callnotes.choices import Remembered
 from callnotes.config import (
     PROFILE_KEYS,
@@ -162,6 +163,10 @@ def _page_id(value: object) -> PageId:
     return PageId(_text(value))
 
 
+# The block, or else the notes, that a request made or changed.
+_Changed = tuple[BlockId | None, list[NoteId]]
+
+
 @dataclass(frozen=True, eq=False)  # each one is itself, also with the same words
 class _Request:
     """A request that runs, with where it began: the user can go to the other mode meanwhile."""
@@ -172,6 +177,8 @@ class _Request:
     state: Idle
     store: Store
     mode: Mode
+    block: BlockId | None = None  # the part that it changes, if that is known
+    groups: Sequence[str] = ()
 
 
 class Api:
@@ -545,15 +552,22 @@ class Api:
         words = _text(request)
         block = BlockId(_text(target)) if target is not None else None
         request = self._request("request", self._heading(self._store, name), words)
+        is_personal = block is None and request.mode is Mode.PERSONAL
+        groups = lists_in_work(words) if is_personal else ()
+        request = replace(request, block=block, groups=groups)
 
-        def work(is_wanted: Callable[[], bool]) -> BlockId | None:
-            """Change the page, and say which block is new or changed."""
-            before = {b.id for b in request.store.load(name).blocks}
+        def work(is_wanted: Callable[[], bool]) -> _Changed:
+            """Change the page, and say which block or notes are new or changed."""
+            old = request.store.load(name)
+            before = {b.id for b in old.blocks}
             changed = request.state.ask(name, words, block, is_wanted)
             if changed is None:
-                return None
+                return None, []
             new = [b.id for b in changed.blocks if b.id not in before]
-            return block or (new[0] if new else None)
+            if block or new:
+                return block or new[0], []
+            known = {note.id: note.content for note in old.notes}
+            return None, [n.id for n in changed.notes if known.get(n.id) != n.content]
 
         self._begin(name, request, work)
         return Done()
@@ -579,14 +593,14 @@ class Api:
         name = self._new_page_id()
         request = self._request("question", _shorten(words), words)
 
-        def work(is_wanted: Callable[[], bool]) -> BlockId | None:
+        def work(is_wanted: Callable[[], bool]) -> _Changed:
             """Save the answer as a page."""
             blocks = request.state.answer(about, words)
             if is_wanted():
                 request.store.save(
                     Page(name, request.heading, title_is_mine=True, blocks=blocks)
                 )
-            return None
+            return None, []
 
         self._begin(name, request, work)
         return Asked(name)
@@ -768,7 +782,7 @@ class Api:
         self,
         name: PageId,
         request: _Request,
-        work: Callable[[Callable[[], bool]], BlockId | None],
+        work: Callable[[Callable[[], bool]], _Changed],
     ) -> None:
         """Carry out a request off the window's thread. A newer one for the same page takes
         the place of one that still runs."""
@@ -782,7 +796,7 @@ class Api:
         self,
         name: PageId,
         request: _Request,
-        work: Callable[[Callable[[], bool]], BlockId | None],
+        work: Callable[[Callable[[], bool]], _Changed],
     ) -> None:
         """Do the work when it is its turn, and tell the window. After Stop, or a newer
         request for the same page, the answer is dropped."""
@@ -803,14 +817,14 @@ class Api:
             with self._turns:
                 if not is_wanted():
                     return
-                changed = work(is_wanted)
+                changed, notes = work(is_wanted)
             if not is_wanted():
                 return
             self._write_files(request.store, name)
             self._requests.pop(name, None)
             if request.mode is self.mode:  # else it is there when the user comes back
                 page = self._describe(name).page
-                self._emit(AskedEvent(name, request.kind == "question", changed, page))
+                self._emit(AskedEvent(name, request.kind == "question", changed, notes, page))
             self._emit_work()
         except CallNotesError as e:
             fail(str(e))
@@ -837,7 +851,15 @@ class Api:
             found.append(RunningWork(state.page, "call", app, "Recording", self.mode))
         for name, request in [*self._requests.items()]:
             found.append(
-                RunningWork(name, request.kind, request.heading, request.text, request.mode)
+                RunningWork(
+                    name,
+                    request.kind,
+                    request.heading,
+                    request.text,
+                    request.mode,
+                    request.block,
+                    request.groups,
+                )
             )
         for name, mode in self._improver.running().items():
             heading = self._heading(Store(replace(self._settings, mode=mode)), name)

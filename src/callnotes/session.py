@@ -8,16 +8,25 @@ import shutil
 import threading
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import soxr
 
 from callnotes import apps, audio, live, pipeline, sources, storage, wav
-from callnotes.ask import answer, ask
+from callnotes.ask import answer, ask, suggest_title
 from callnotes.config import Settings
-from callnotes.edit import put_block
-from callnotes.models import Block, BlockId, CallNotesError, Change, Page, PageId, Speaker
+from callnotes.edit import edit_notes, put_block
+from callnotes.models import (
+    Block,
+    BlockId,
+    CallNotesError,
+    Change,
+    NoteEdits,
+    Page,
+    PageId,
+    Speaker,
+)
 from callnotes.store import Store
 from callnotes.transcription import transcribe_piece
 
@@ -109,17 +118,34 @@ class Idle:
         target: BlockId | None,
         is_wanted: Callable[[], bool] = lambda: True,
     ) -> Page | None:
-        """Carry out a request on a page, and save it. None means that it was no longer
-        wanted when the answer came, so nothing was changed."""
+        """Carry out a request on a page, name the page if it has no title, and save it.
+        None means that it was no longer wanted when the answer came, so nothing was
+        changed."""
         if not self._settings.uses_notes:
             raise CallNotesError("No notes model is chosen. Open Settings to pick one.")
         store = Store(self._settings)
         before = store.load(page)
-        block = ask(self._settings, before, store.load_lines(page), request, target)
+        made = ask(self._settings, before, store.load_lines(page), request, target)
+
+        def carry_out(now: Page) -> Page:
+            """Put what was made on the page."""
+            if isinstance(made, NoteEdits):
+                return edit_notes(now, made)
+            return put_block(now, made, is_new=target is None)
+
+        title = ""
+        if not before.title and is_wanted():
+            title = suggest_title(self._settings, carry_out(before))
         if not is_wanted():
             return None
-        # The page may have changed while the model was thinking.
-        return store.change(page, lambda now: put_block(now, block, is_new=target is None))
+
+        def change(now: Page) -> Page:
+            """Change the page, which may be another by now, and name it if nobody did. Both
+            are one step for Undo."""
+            new = carry_out(now)
+            return new if new.title else replace(new, title=title)
+
+        return store.change(page, change)
 
     def answer(self, pages: Sequence[Page], question: str) -> tuple[Block, ...]:
         """Answer a question from several pages. Nothing is changed or saved."""

@@ -812,6 +812,66 @@ def test_several_pages_are_asked_at_the_same_time(
     assert events[-1] == {"type": "work", "work": []}
 
 
+def test_first_request_names_a_page_without_a_title(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One Undo takes back both. A title that is there stays, and so does one that the user
+    writes while the model thinks."""
+    from callnotes import session
+
+    def name_it(_: Settings, page: Page) -> str:
+        """Give a title, while the user renames one of the pages."""
+        if page.id == busy:
+            api.rename(busy, "Mine")
+        return "Joins"
+
+    monkeypatch.setattr(session, "ask", lambda *_: TextBlock(BlockId("b1"), "x"))
+    monkeypatch.setattr(session, "suggest_title", name_it)
+    blank, busy = PageId("2026-01-06_090000-page"), PageId("2026-01-07_090000-page")
+    for page in (blank, busy):
+        api._store.save(Page(page))
+    for page in (blank, busy, NAME):
+        api.ask(page, "explain joins")
+    _wait_until(lambda: not api._requests)
+    titles = [api._store.load(page).title for page in (blank, busy, NAME)]
+    assert titles == ["Joins", "Mine", "Launch"]
+    assert not api._store.load(blank).title_is_mine  # the full pass may still find a better one
+    undone = api.undo(blank)["page"]
+    assert (undone["title"], undone["blocks"]) == ("", [])
+
+
+def test_running_request_says_which_part_it_changes(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window locks that part. Work has no requests about notes."""
+    from callnotes import session
+
+    release = threading.Event()
+
+    def slow(*_: Any) -> TextBlock:
+        """Answer when told to."""
+        release.wait(2)
+        return TextBlock(BlockId("b1"), "x")
+
+    def part() -> tuple[Any, list[str]]:
+        """Return the block and the headings in work."""
+        (running,) = api.work()["work"]
+        return running["block"], list(running["groups"])
+
+    monkeypatch.setattr(session, "ask", slow)
+    api.ask(NAME, "update key ideas")
+    assert part() == (None, [])
+    api.ask(NAME, "update key ideas", "b1")
+    assert part() == ("b1", [])
+    api.stop_ask(NAME)
+    assert api.move_page(NAME, "personal") == {}
+    api.switch_mode("personal")
+    api.ask(NAME, "update key ideas")
+    assert part() == (None, ["Key ideas"])
+    release.set()
+    _wait_until(lambda: not api._requests)
+
+
 def test_question_about_several_pages_makes_a_page_with_proof(
     api: Api, events: list[Data], monkeypatch: pytest.MonkeyPatch
 ) -> None:
