@@ -112,7 +112,7 @@ function noteHint(chosen: string | null) {
   const page = openNotes();
   if (!page) return "";
   if (chosen) return `Change ${chosen.toLowerCase()}`;
-  if (page.mode === "personal") return "Ask for an explanation, or say: add this to learning";
+  if (page.mode === "personal") return "Ask, or say: add this to learning";
   return page.is_call
     ? "Ask for a message, a diagram, anything"
     : "Write, or ask for a table or a diagram";

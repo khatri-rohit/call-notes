@@ -101,6 +101,8 @@ After **End call**, the notes are made again from the full recording. Then you c
 - go back with **Undo** or Ctrl + Z, and forward with **Redo** or Ctrl + Y. **Back** or Alt + Left shows where
   you were before.
 
+A note without a title gets one from its content when you first ask for something. Click it to change it.
+
 ### Several notes at once
 
 Every note that you open gets a tab. The button at the right end of the floating line chooses what a request

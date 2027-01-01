@@ -245,6 +245,36 @@ i.rec {
 i.rec::before {
   content: none;
 }
+/* --- a part that a request is changing */
+.updating {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--ink);
+}
+.blk > .updating {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  padding: 4px 12px 4px 8px;
+  border-radius: 16px;
+  background: var(--fill);
+}
+.locked {
+  cursor: progress;
+  outline: 2px solid var(--hi);
+  outline-offset: 2px;
+  animation: locked 1.6s ease-in-out infinite alternate;
+}
+.locked > :not(.updating) {
+  opacity: 0.55;
+}
+@keyframes locked {
+  to {
+    outline-color: color-mix(in srgb, var(--hi) 30%, transparent);
+  }
+}
 @keyframes turn {
   to {
     rotate: 1turn;

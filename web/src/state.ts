@@ -188,6 +188,19 @@ export const nameOf = (page: AnyPage) =>
     ? page.title || (page.is_call ? page.heading : "Untitled")
     : page.heading;
 
+const NOTHING: Pick<RunningWork, "block" | "groups"> = { block: null, groups: [] };
+
+/** The block or the headings that a request changes now. Until it is done they are locked, so
+ * that the user and the model do not change the same thing. */
+export const inWork = ({ id, mode }: NotesPage, work = state.work) =>
+  work.find((one) => one.kind === "request" && one.id === id && one.mode === mode) ?? NOTHING;
+
+/** Whether any part of this page is locked. */
+export function isLocked(page: NotesPage) {
+  const { block, groups } = inWork(page);
+  return block !== null || groups.length > 0;
+}
+
 /** The note that is shown, if one is. */
 export const openPage = () => findTab(shownId());
 

@@ -3,6 +3,7 @@ import { moveNote, sectionsOf, stepNote, stepSection } from "../actions/move";
 import { addNote, changePage, explain, removeNote } from "../actions/page";
 import { Editable } from "../components/Editable";
 import { Handle } from "../components/Handle";
+import { Updating } from "../components/Updating";
 import type { NoteId, NotesPage, NoteView } from "../contract";
 import { startDrag, type Drop } from "../lib/drag";
 import { isFrom } from "../lib/quotes";
@@ -10,11 +11,22 @@ import { updatePage, type OpenPage } from "../state";
 import { SpokenLine } from "./ConversationView";
 
 /** The notes of a call: what is to be done on the left, and the rest on the right. */
-export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
+export function NotesView({
+  open,
+  page,
+  locked,
+}: {
+  open: OpenPage;
+  page: NotesPage;
+  /** The headings whose notes a request is changing now. */
+  locked: readonly string[];
+}) {
   const isEmpty = !page.notes.length;
   const isPersonal = page.mode === "personal";
   // While something is dragged, empty sections show that it can go there too.
-  const sections = sectionsOf(page).filter(({ notes }) => open.isMoving || notes.length);
+  const sections = sectionsOf(page).filter(
+    ({ name, notes }) => open.isMoving || notes.length || locked.includes(name),
+  );
   const left = page.headings.slice(0, 2);
   if (isEmpty && page.is_live)
     return (
@@ -50,6 +62,7 @@ export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
               sections={sections.filter(({ name }) => left.includes(name))}
               open={open}
               page={page}
+              locked={locked}
             />
             {isPersonal && !page.is_live && (
               <Add kind="task" label="Add something to learn" open={open} />
@@ -60,6 +73,7 @@ export function NotesView({ open, page }: { open: OpenPage; page: NotesPage }) {
               sections={sections.filter(({ name }) => !left.includes(name))}
               open={open}
               page={page}
+              locked={locked}
             />
             <Add kind="note" label={isPersonal ? "Add an idea" : "Add a note"} open={open} />
           </div>
@@ -75,17 +89,20 @@ function Groups({
   sections,
   open,
   page,
+  locked,
 }: {
   sections: Section[];
   open: OpenPage;
   page: NotesPage;
+  locked: readonly string[];
 }) {
   const shown = sectionsOf(page).filter(({ notes }) => notes.length);
   return sections.map(({ name, notes }) => (
     <section key={name} data-group={name}>
       <div className="title">
         <h2>{name}</h2>
-        {!page.is_live && notes.length > 0 && shown.length > 1 && (
+        {locked.includes(name) && <Updating />}
+        {!page.is_live && !locked.includes(name) && notes.length > 0 && shown.length > 1 && (
           <SectionButtons
             page={page}
             name={name}
@@ -94,8 +111,14 @@ function Groups({
           />
         )}
       </div>
-      <div className="card">
-        {!notes.length && <p className="soft drop-here">Drop here</p>}
+      <div
+        className={locked.includes(name) ? "card locked" : "card"}
+        aria-busy={locked.includes(name)}
+        inert={locked.includes(name)}
+      >
+        {!notes.length && (
+          <p className="soft drop-here">{locked.includes(name) ? "Writing" : "Drop here"}</p>
+        )}
         {notes.map((note) => (
           <Note
             key={note.id}

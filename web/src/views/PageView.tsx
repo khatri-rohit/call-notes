@@ -10,7 +10,7 @@ import {
 } from "../actions/page";
 import { Editable } from "../components/Editable";
 import type { NotesPage, OtherPage } from "../contract";
-import { nameOf, useAppState, type OpenPage } from "../state";
+import { inWork, nameOf, useAppState, type OpenPage } from "../state";
 import { BlockView } from "./BlockView";
 import { ConversationView } from "./ConversationView";
 import { NotesView } from "./NotesView";
@@ -39,6 +39,7 @@ function chooseBlock({ target }: MouseEvent) {
 function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
   const isLive = page.is_live;
   const title = nameOf(page);
+  const { block: lockedBlock, groups: lockedGroups } = inWork(page, useAppState().work);
   return (
     <>
       <Editable
@@ -62,7 +63,7 @@ function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
       ) : (
         <>
           {(page.is_call || page.mode === "personal" || page.notes.length > 0) && (
-            <NotesView open={open} page={page} />
+            <NotesView open={open} page={page} locked={lockedGroups} />
           )}
           <div id="blocks">
             {page.blocks.map((block) => (
@@ -70,6 +71,7 @@ function Notes({ open, page }: { open: OpenPage; page: NotesPage }) {
                 key={block.id}
                 page={page}
                 block={block}
+                isLocked={block.id === lockedBlock}
                 chosen={open.selection?.block === block.id ? open.selection : null}
                 changed={open.changed?.id === block.id ? open.changed : null}
               />

@@ -91,6 +91,8 @@ class RunningWork:
     heading: str
     text: str
     mode: Mode
+    block: BlockId | None = None  # what a request changes: this block,
+    groups: Sequence[str] = ()  # or the notes under these headings
 
 
 # --- answers

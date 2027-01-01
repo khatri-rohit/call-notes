@@ -17,7 +17,8 @@ import {
   showConversation,
   showTab,
 } from "./actions/page";
-import { current, openNotes, openPage, update, updateCall } from "./state";
+import type { NotesPage } from "./contract";
+import { current, inWork, openNotes, openPage, update, updateCall } from "./state";
 
 const CONTROLS = "button,select,input,[contenteditable]";
 
@@ -46,6 +47,12 @@ export function onKeyUp(event: KeyboardEvent) {
   if (event.code === "Space" || event.key === "Control") releaseKeys();
 }
 
+/** Whether the reached note is in a list that a request is changing. */
+const isReachedLocked = (page: NotesPage) =>
+  page.notes.some(
+    ({ id, group }) => id === openPage()?.reached && inWork(page).groups.includes(group),
+  );
+
 /** Alt with an arrow: back, or move what is reached or chosen. */
 function onAltKey(event: KeyboardEvent) {
   const isTyping =
@@ -60,7 +67,7 @@ function onAltKey(event: KeyboardEvent) {
   const open = openPage();
   if (!page || page.is_live || !open || open.isConversation) return false;
   if (open.selection) void stepBlock(page, open.selection.block, step);
-  else if (open.reached) void stepNote(page, open.reached, step);
+  else if (open.reached && !isReachedLocked(page)) void stepNote(page, open.reached, step);
   return true;
 }
 
@@ -140,6 +147,7 @@ function onNoteKey(event: KeyboardEvent) {
   }
   const note = page.notes.find(({ id }) => id === openPage()?.reached);
   if (event.key === " " && note?.content.kind === "task") {
+    if (isReachedLocked(page)) return true;
     void changePage("tick", note.id, !note.content.done);
     return true;
   }

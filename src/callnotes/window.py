@@ -34,6 +34,7 @@ from callnotes import (
     session,
     sources,
 )
+from callnotes.ask import lists_in_work
 from callnotes.choices import Remembered
 from callnotes.config import (
     PROFILE_KEYS,
@@ -176,6 +177,8 @@ class _Request:
     state: Idle
     store: Store
     mode: Mode
+    block: BlockId | None = None  # the part that it changes, if that is known
+    groups: Sequence[str] = ()
 
 
 class Api:
@@ -549,6 +552,9 @@ class Api:
         words = _text(request)
         block = BlockId(_text(target)) if target is not None else None
         request = self._request("request", self._heading(self._store, name), words)
+        is_personal = block is None and request.mode is Mode.PERSONAL
+        groups = lists_in_work(words) if is_personal else ()
+        request = replace(request, block=block, groups=groups)
 
         def work(is_wanted: Callable[[], bool]) -> _Changed:
             """Change the page, and say which block or notes are new or changed."""
@@ -845,7 +851,15 @@ class Api:
             found.append(RunningWork(state.page, "call", app, "Recording", self.mode))
         for name, request in [*self._requests.items()]:
             found.append(
-                RunningWork(name, request.kind, request.heading, request.text, request.mode)
+                RunningWork(
+                    name,
+                    request.kind,
+                    request.heading,
+                    request.text,
+                    request.mode,
+                    request.block,
+                    request.groups,
+                )
             )
         for name, mode in self._improver.running().items():
             heading = self._heading(Store(replace(self._settings, mode=mode)), name)

@@ -736,9 +736,49 @@ test("a request that changes notes marks them and offers Undo", async () => {
   expect(asked("undo")).toHaveLength(1);
 });
 
+test("the list that a request changes is locked until it is done, and the others are not", async () => {
+  const other: NoteView = { ...task("i2", "Ours"), group: "Decided" };
+  await openPage(makePage({ can_undo: true, notes: [task("i1", "One"), other] }));
+  const running = { id: "c1", kind: "request" as const, mode: "work" as const, heading: "" };
+  const work = { ...running, text: "add to it", block: null, groups: ["For me", "For Asha"] };
+  receive({ type: "work", work: [work] });
+  const cardOf = (words: string) => screen.getByText(words).closest(".card");
+  expect(cardOf("One")?.hasAttribute("inert")).toBe(true);
+  expect(cardOf("Ours")?.hasAttribute("inert")).toBe(false);
+  expect(screen.getAllByText("Updating")).toHaveLength(2);
+  screen.getByText("Writing"); // the other list is still empty
+  fireEvent.keyDown(document.body, { key: "ArrowDown" });
+  fireEvent.keyDown(document.body, { key: " " });
+  fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+  fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+  await screen.findByText(/This note is being updated/);
+  expect([...asked("tick"), ...asked("move_note"), ...asked("undo")]).toEqual([]);
+  receive({ type: "work", work: [] });
+  expect(screen.queryByText("Updating")).toBeNull();
+  fireEvent.keyDown(document.body, { key: " " });
+  await waitFor(() => expect(asked("tick")).toEqual([["c1", "i1", true]]));
+});
+
+test("only the block that a request changes is locked", async () => {
+  await openPage(makePage({ blocks: [FLOW, { ...FLOW, id: "b2", title: "Other" }] }));
+  const work = { id: "c1", mode: "work" as const, heading: "", text: "x", groups: [] };
+  const isInert = (id: string) =>
+    document.querySelector(`[data-b="${id}"]`)?.hasAttribute("inert");
+  receive({ type: "work", work: [{ ...work, kind: "request", block: "b1" }] });
+  expect([isInert("b1"), isInert("b2")]).toEqual([true, false]);
+  receive({ type: "work", work: [{ ...work, id: "c2", kind: "request", block: "b1" }] });
+  expect(isInert("b1")).toBe(false); // that is another note
+});
+
 test("what runs is listed, and one of them can be stopped", async () => {
   await openStart();
-  const running = { kind: "request" as const, mode: "work" as const, text: "a table" };
+  const running = {
+    kind: "request" as const,
+    mode: "work" as const,
+    text: "a table",
+    block: null,
+    groups: [],
+  };
   receive({
     type: "work",
     work: [
